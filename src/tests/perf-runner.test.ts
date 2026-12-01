@@ -57,6 +57,15 @@ describe('runPerfTest scheduler', () => {
     expect(withThink.iterations).toBeLessThan(noThink.iterations);
   });
 
+  it('fixed count stops at maxIterations, well before the deadline', async () => {
+    const schedule: PerfSchedule = { executor: 'vus', stages: [{ durationSec: 10, target: 5, ramp: false }], maxVus: 0, totalSec: 10, maxIterations: 20, mode: 'request', pattern: 'count' };
+    const t0 = Date.now();
+    const res = await runPerfTest(schedule, okIterate(2, 200));
+    expect(res.iterations).toBe(20);          // exactly the cap, not more
+    expect(res.stopped).toBe(false);          // reaching the cap is normal completion
+    expect(Date.now() - t0).toBeLessThan(9000); // ended at the count, not the 10s deadline
+  });
+
   it('aggregates multiple steps (flow iteration)', async () => {
     const schedule: PerfSchedule = { executor: 'vus', stages: [{ durationSec: 1, target: 2, ramp: false }], maxVus: 0, totalSec: 1, mode: 'flow', pattern: 'basic' };
     const flowIterate: PerfIterate = async () => {
@@ -81,6 +90,7 @@ function plan(pattern: PerfPlan['pattern'], over: Partial<PerfPlan>): PerfPlan {
     stepping: { startUsers: 5, stepUsers: 5, stepDurationSec: 10, maxUsers: 20, rampStepSec: 0, holdFinalSec: 0 },
     arrivals: { rate: 20, durationSec: 60, maxVus: 200 },
     custom: { stages: [{ durationSec: 10, target: 10, ramp: true }, { durationSec: 20, target: 10, ramp: false }] },
+    count: { requests: 500, vus: 10, rampUpSec: 0, maxDurationSec: 60 },
     timeoutSec: 0, ...over,
   };
 }
@@ -108,6 +118,23 @@ describe('deriveLoad', () => {
     expect(d.executor).toBe('arrival');
     expect(d.maxVus).toBe(300);
     expect(d.stages).toEqual([{ durationSec: 120, target: 50, ramp: false }]);
+  });
+
+  it('count ramps to vus then holds to the deadline, with an iteration cap', () => {
+    const d = deriveLoad(plan('count', { count: { requests: 500, vus: 20, rampUpSec: 10, maxDurationSec: 60 } }));
+    expect(d.executor).toBe('vus');
+    expect(d.maxIterations).toBe(500);
+    expect(d.stages).toEqual([
+      { durationSec: 10, target: 20, ramp: true },   // ramp 0 -> 20 over 10s
+      { durationSec: 50, target: 20, ramp: false },  // hold for the rest of the 60s deadline
+    ]);
+    expect(d.totalSec).toBe(60);
+  });
+
+  it('count with no ramp is a single hold stage', () => {
+    const d = deriveLoad(plan('count', { count: { requests: 100, vus: 5, rampUpSec: 0, maxDurationSec: 30 } }));
+    expect(d.stages).toEqual([{ durationSec: 30, target: 5, ramp: false }]);
+    expect(d.maxIterations).toBe(100);
   });
 });
 

@@ -133,7 +133,12 @@ export async function runPerfTest(
   const progressTimer = setInterval(emit, progressMs);
 
   if (schedule.executor === 'vus') {
-    // Closed model: reconcile the number of workers to target(t).
+    // Closed model: reconcile the number of workers to target(t). An optional
+    // maxIterations caps the total iterations started (count pattern): the run
+    // ends at the cap or at totalMs, whichever comes first.
+    const maxIter = Math.max(0, Math.floor(schedule.maxIterations ?? 0));
+    let startedIters = 0;
+    const capReached = (): boolean => maxIter > 0 && startedIters >= maxIter;
     const workers: Promise<void>[] = [];
     let retire = 0;
     let settled = 0;
@@ -142,12 +147,14 @@ export async function runPerfTest(
     const worker = async (): Promise<void> => {
       while (!stopped && Date.now() - start < totalMs) {
         if (retire > 0) { retire -= 1; break; }
+        if (capReached()) break;
+        startedIters += 1;         // claim a slot synchronously, before awaiting
         await runOne();
-        if (thinkMax > 0 && !stopped) await sleep(thinkMin + Math.random() * (thinkMax - thinkMin));
+        if (thinkMax > 0 && !stopped && !capReached()) await sleep(thinkMin + Math.random() * (thinkMax - thinkMin));
       }
     };
     const reconcile = (): void => {
-      if (stopped) return;
+      if (stopped || capReached()) return;
       const desired = Math.max(0, Math.round(targetAt(schedule, (Date.now() - start) / 1000)));
       const effective = workers.length - settled - retire;
       if (effective < desired) {
@@ -158,7 +165,7 @@ export async function runPerfTest(
     };
     const tick = setInterval(reconcile, 200);
     reconcile();
-    while (!stopped && Date.now() - start < totalMs) await sleep(100);
+    while (!stopped && Date.now() - start < totalMs && !capReached()) await sleep(100);
     clearInterval(tick);
     stopped = true;
     await Promise.allSettled(workers);

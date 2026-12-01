@@ -1,7 +1,7 @@
 // Copyright (c) 2024-2026 Testsmith.io
 // SPDX-License-Identifier: MIT
 
-import { useRef, useState, type ReactNode } from 'react';
+import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { useStore, colRelPath } from '../../store';
 import type { Collection, Flow } from '../../../../shared/types';
 import { EnvironmentBar } from '../EnvironmentBar/EnvironmentBar';
@@ -9,7 +9,7 @@ import { WorkspaceSettingsModal } from './WorkspaceSettingsModal';
 import { DocsGeneratorModal } from './DocsGeneratorModal';
 import { ImportModal } from './ImportModal';
 import { useWorkspaceLoader } from '../../hooks/useWorkspaceLoader';
-import { GearIcon } from './icons';
+import { GearIcon, KeyIcon } from './icons';
 import { Tooltip } from './Tooltip';
 import { useT } from '../../i18n';
 
@@ -69,10 +69,47 @@ export function Toolbar({ onOpenDocs: _onOpenDocs }: { readonly onOpenDocs?: () 
   const workspaceSettingsOpen = useStore(s => s.workspaceSettingsOpen);
   const workspaceSettingsTab = useStore(s => s.workspaceSettingsTab);
   const setWorkspaceSettingsOpen = useStore(s => s.setWorkspaceSettingsOpen);
+  // Vault / OpenBao OIDC sign-in is surfaced in the toolbar only once a Vault
+  // address is configured (same gate the Secrets settings use).
+  const vault = useStore(s => s.workspace?.settings?.secrets?.vault);
+  const vaultConfigured = Boolean(vault?.address?.trim());
 
   const [saving, setSaving]       = useState(false);
   const [docsOpen, setDocsOpen]   = useState(false);
   const [importOpen, setImportOpen] = useState(false);
+  // The button stays green for as long as the token is valid: `expiresAt` is the
+  // wall-clock time the Vault lease ends (undefined when Vault reports no lease).
+  const [oidc, setOidc] = useState<{ status: 'idle' | 'busy' | 'ok' | 'err'; msg?: string; expiresAt?: number }>({ status: 'idle' });
+
+  async function signInOidc() {
+    if (!vault?.address?.trim() || oidc.status === 'busy') return;
+    setOidc({ status: 'busy', msg: t('Waiting for browser…') });
+    try {
+      const r = await electron.vaultOidcLogin({
+        address: vault.address,
+        mount: vault.loginMount,
+        role: vault.jwtRole,
+        namespace: vault.namespace,
+        skipVerify: vault.skipVerify,
+      });
+      const expiresAt = r.expiresInSeconds > 0 ? Date.now() + r.expiresInSeconds * 1000 : undefined;
+      setOidc({ status: 'ok', msg: t('Signed in with OIDC'), expiresAt });
+    } catch (err) {
+      setOidc({ status: 'err', msg: err instanceof Error ? err.message : String(err) });
+    }
+  }
+
+  // Flip back to idle when the token lease ends (so the green state tracks real
+  // validity); clear a failed sign-in after a few seconds. A lease-less token
+  // (no expiresAt) stays green until the next sign-in or workspace close.
+  useEffect(() => {
+    let ms: number | null = null;
+    if (oidc.status === 'ok' && oidc.expiresAt) ms = Math.max(0, oidc.expiresAt - Date.now());
+    else if (oidc.status === 'err') ms = 5000;
+    if (ms === null) return;
+    const id = window.setTimeout(() => setOidc(o => (o.status === 'busy' ? o : { status: 'idle' })), ms);
+    return () => window.clearTimeout(id);
+  }, [oidc.status, oidc.expiresAt]);
 
   const hasDirty = Object.values(collections).some(c => c.dirty);
 
@@ -330,6 +367,32 @@ export function Toolbar({ onOpenDocs: _onOpenDocs }: { readonly onOpenDocs?: () 
               </button>
             </Tooltip>
           </div>
+
+          {/* Vault / OpenBao OIDC sign-in: only when a Vault address is configured */}
+          {vaultConfigured && (
+            <>
+              <div className="w-px h-4 bg-surface-800 mx-1 shrink-0" />
+              <Tooltip label={
+                oidc.status === 'ok'
+                  ? (oidc.expiresAt ? t('Signed in with OIDC, valid :mins min', { mins: Math.max(1, Math.round((oidc.expiresAt - Date.now()) / 60000)) }) : t('Signed in with OIDC'))
+                  : (oidc.msg ?? t('Sign in with OIDC'))
+              }>
+                <button
+                  onClick={signInOidc}
+                  disabled={oidc.status === 'busy'}
+                  className={`flex items-center gap-1 px-2 py-1 text-xs rounded transition-colors disabled:opacity-50 shrink-0 ${
+                    oidc.status === 'ok' ? 'bg-emerald-700 hover:bg-emerald-600 text-white!'
+                    : oidc.status === 'err' ? 'bg-red-700 hover:bg-red-600 text-white!'
+                    : 'bg-surface-800 hover:bg-surface-700'
+                  }`}
+                  aria-label={t('Sign in with OIDC')}
+                >
+                  <KeyIcon className="w-3 h-3" />
+                  <span>{oidc.status === 'busy' ? t('Waiting for browser…') : t('OIDC')}</span>
+                </button>
+              </Tooltip>
+            </>
+          )}
 
           {/* Separator */}
           <div className="w-px h-4 bg-surface-800 mx-1 shrink-0" />

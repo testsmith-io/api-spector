@@ -5,7 +5,7 @@
 // flow) into a per-iteration iterate(), derive the load schedule, run it, and
 // evaluate thresholds. Used by both the desktop IPC handler and the `perf` CLI.
 
-import type { ApiRequest, Collection, Environment, Flow, PerfPlan, PerfProgress, PerfResult, SecretsSettings } from '../shared/types';
+import type { ApiRequest, Collection, Environment, Flow, Folder, PerfPlan, PerfProgress, PerfResult, SecretsSettings } from '../shared/types';
 import { runPerfTest, type PerfIterate, type PerfSchedule, type PerfStepSample } from './perf-runner';
 import { deriveLoad, evaluateThresholds } from '../shared/perf-stages';
 import { performHttpExchange, buildDispatcher, applyRequestDefaults, executeRunnerRequest, type ProxyConfig, type TlsConfig } from './request-exec';
@@ -13,7 +13,8 @@ import { interpolate, buildUrl, mergeVars, buildDynamicVars, buildEnvVars } from
 import { createGrpcInvoker, type GrpcInvoker } from './grpc-invoke';
 import { runFlow, type FlowEngineDeps } from '../shared/flow-engine';
 import { normalizeFlow } from '../shared/flow-blocks';
-import { resolveInheritedAuthAndHeaders, authIsConfigured, buildRunPlan } from '../shared/request-collection';
+import { resolveInheritedAuthAndHeaders, authIsConfigured, buildRunPlan, resolveInheritedScripts } from '../shared/request-collection';
+import { collectFolderVars } from '../shared/folder-tree';
 import { runScript, evaluateExpression } from './script-runner';
 import { getGlobals } from './globals-store';
 
@@ -38,6 +39,21 @@ export interface PerfRunPayload {
   /** External secret-manager config, so a worker can resolve inline {{vault:…}}
    *  references without the main process. */
   secretsConfig?: SecretsSettings
+}
+
+/** Folder ids from the collection root down to the folder owning `reqId` (root
+ *  first), so a beforeAll hook on any of those scopes can be recognised as one
+ *  that precedes `reqId`. Empty when the request is not found. */
+function folderIdPathTo(root: Folder, reqId: string): string[] {
+  const walk = (folder: Folder): string[] | null => {
+    if ((folder.requestIds ?? []).includes(reqId)) return [folder.id];
+    for (const sub of folder.folders ?? []) {
+      const inner = walk(sub);
+      if (inner) return [folder.id, ...inner];
+    }
+    return null;
+  };
+  return walk(root) ?? [];
 }
 
 async function buildFlowDeps(payload: PerfRunPayload): Promise<{ deps: FlowEngineDeps; flow: Flow; envVars: Record<string, string>; globals: Record<string, string> }> {
@@ -104,8 +120,77 @@ export async function runPerfPlan(payload: PerfRunPayload, onProgress?: (p: Perf
     if (!payload.request) throw new Error('No request selected for this plan');
     const req = payload.request;
     applyRequestDefaults(req);
+    const collection = payload.collection;
+
+    // Folder/collection-level auth + header inheritance, same as the sequence
+    // and flow paths, so a single-request load test authenticates like a real
+    // send instead of firing the bare request auth.
+    if (collection) {
+      const inherited = resolveInheritedAuthAndHeaders(req.id, collection);
+      if (!authIsConfigured(req.auth) && inherited.auth && inherited.auth.type !== 'none') req.auth = inherited.auth;
+      const inheritedHeaders = inherited.headers.filter(h => h.enabled && h.key);
+      if (inheritedHeaders.length) req.headers = [...inheritedHeaders, ...(req.headers ?? [])];
+    }
+
+    // Resolve variables across every scope (env secrets decrypted) so auth that
+    // references {{vars}} gets real values, not a renderer display map. A legacy
+    // caller that only sent `vars` is folded in as the low-priority base.
+    const envVars = payload.resolvedEnvVars ?? await buildEnvVars(payload.environment ?? null);
+    const folderVars = collection ? collectFolderVars(collection.rootFolder, req.id) : {};
+    const dispatcher = await buildDispatcher(payload.proxy, payload.tls);
+
+    // Threaded scopes, seeded from the static values. The warmup pass below runs
+    // this request's setup (before/beforeAll hooks + pre-request scripts) exactly
+    // once and threads their variable writes into these, so auth a hook or script
+    // establishes (e.g. a login that sets {{token}}) is present for every
+    // iteration without re-running on each one.
+    let scopeEnv = { ...(payload.vars ?? {}), ...envVars };
+    let scopeCol = { ...(collection?.collectionVariables ?? {}) };
+    let scopeGlob = { ...payload.globals, ...getGlobals() };
+    let scopeLoc: Record<string, string> = {};
+
+    if (collection) {
+      // Setup items that precede this request: scope-level beforeAll hooks on its
+      // folder path, and its own before hooks (folder hooks are expanded to these
+      // by buildRunPlan). Other requests' hooks and the request itself are excluded.
+      const pathIds = new Set(folderIdPathTo(collection.rootFolder, req.id));
+      const setupItems = buildRunPlan(collection, null, []).filter(i =>
+        i.isHook && (
+          (i.hookType === 'beforeAll' && i.scopeId != null && pathIds.has(i.scopeId)) ||
+          (i.hookType === 'before' && i.mainRequestId === req.id)
+        ));
+      for (const item of setupItems) {
+        const hookReq = JSON.parse(JSON.stringify(item.request)) as ApiRequest;
+        const inh = resolveInheritedAuthAndHeaders(item.request.id, collection);
+        if (!authIsConfigured(hookReq.auth) && inh.auth && inh.auth.type !== 'none') hookReq.auth = inh.auth;
+        const inhHeaders = inh.headers.filter(h => h.enabled && h.key);
+        if (inhHeaders.length) hookReq.headers = [...inhHeaders, ...(hookReq.headers ?? [])];
+        const out = await executeRunnerRequest({
+          req: hookReq, collectionVars: scopeCol, envVars: scopeEnv, globals: scopeGlob,
+          localVars: { ...scopeLoc }, folderVars: item.folderVars,
+          dispatcher, piiMaskPatterns: [], proxy: payload.proxy, tls: payload.tls,
+        });
+        scopeEnv = out.updatedEnvVars; scopeCol = out.updatedCollectionVars; scopeGlob = out.updatedGlobals; scopeLoc = out.updatedLocalVars;
+      }
+
+      // This request's collection/folder pre-request scripts then its own, run
+      // once (no send), so a pre-request script that sets up auth also applies.
+      if (req.variables && Object.keys(req.variables).length > 0) scopeLoc = { ...req.variables, ...scopeLoc };
+      const preScripts = [...resolveInheritedScripts(req.id, collection).pre, req.preRequestScript]
+        .filter((s): s is string => Boolean(s?.trim()));
+      for (const script of preScripts) {
+        const sv = mergeVars(scopeEnv, scopeCol, scopeGlob, scopeLoc, await buildDynamicVars(), folderVars);
+        const r = await runScript(interpolate(script, sv), {
+          envVars: { ...scopeEnv }, collectionVars: { ...scopeCol }, globals: { ...scopeGlob },
+          folderVars: { ...folderVars }, localVars: { ...scopeLoc }, piiMaskPatterns: [],
+        });
+        scopeEnv = r.updatedEnvVars; scopeCol = r.updatedCollectionVars; scopeGlob = r.updatedGlobals; scopeLoc = r.updatedLocalVars;
+      }
+    }
+
+    const localVars = req.variables && Object.keys(req.variables).length > 0 ? { ...req.variables, ...scopeLoc } : scopeLoc;
     const dynamicVars = await buildDynamicVars();
-    const vars = mergeVars(payload.vars ?? {}, {}, {}, {}, dynamicVars, {});
+    const vars = mergeVars(scopeEnv, scopeCol, scopeGlob, localVars, dynamicVars, folderVars);
 
     // gRPC: each iteration is one unary call over a shared channel.
     if (req.protocol === 'grpc') {
@@ -127,7 +212,6 @@ export async function runPerfPlan(payload: PerfRunPayload, onProgress?: (p: Perf
       };
     } else {
     const resolvedUrl = buildUrl(req.url, req.params, vars);
-    const dispatcher = await buildDispatcher(payload.proxy, payload.tls);
     iterate = async (signal) => {
       const t0 = Date.now();
       try {

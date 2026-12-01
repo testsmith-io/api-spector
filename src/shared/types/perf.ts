@@ -2,10 +2,10 @@
 // SPDX-License-Identifier: MIT
 
 // Shared types for the Performance (load) testing feature. A plan targets a
-// request or Flow; its load profile is one of four patterns (basic / stepping /
-// arrivals / custom), each deriving a schedule of stages (see shared/perf-stages.ts).
+// request or Flow; its load profile is one of five patterns (basic / stepping /
+// arrivals / custom / count), each deriving a schedule of stages (see shared/perf-stages.ts).
 
-export type PerfPattern = 'basic' | 'stepping' | 'arrivals' | 'custom';
+export type PerfPattern = 'basic' | 'stepping' | 'arrivals' | 'custom' | 'count';
 
 /** vus = closed model (hold N concurrent users). arrival = open model (start N
  *  iterations per second, spawning users as needed up to a cap). */
@@ -23,6 +23,11 @@ export interface PerfBasic { vus: number; rampUpSec: number; durationSec: number
 export interface PerfStepping { startUsers: number; stepUsers: number; stepDurationSec: number; maxUsers: number; rampStepSec: number; holdFinalSec: number }
 export interface PerfArrivals { rate: number; durationSec: number; maxVus: number }
 export interface PerfCustom { stages: PerfStage[] }
+/** Fixed-count (shared-iterations) model: run exactly `requests` iterations
+ *  across `vus` users, ramping 0->vus over `rampUpSec`, then holding. The run
+ *  ends at the count or when `maxDurationSec` elapses (a deadline), whichever
+ *  comes first. */
+export interface PerfCount { requests: number; vus: number; rampUpSec: number; maxDurationSec: number }
 
 export type PerfTarget =
   | { kind: 'request'; requestId: string }
@@ -60,6 +65,7 @@ export interface PerfPlan {
   stepping: PerfStepping
   arrivals: PerfArrivals
   custom: PerfCustom
+  count: PerfCount
   /** Per-request timeout in seconds; 0 = none. Applies to request targets. */
   timeoutSec: number
   /** Optional pass/fail gates checked against the result. */

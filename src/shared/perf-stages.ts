@@ -12,8 +12,11 @@ export interface DerivedLoad {
   stages: PerfStage[]
   /** Concurrency cap for the arrival (open) executor. */
   maxVus: number
-  /** Total scheduled length (sum of stage durations), seconds. */
+  /** Total scheduled length (sum of stage durations), seconds. For the count
+   *  pattern this is the deadline; the run may finish earlier at maxIterations. */
   totalSec: number
+  /** Hard cap on total iterations (count pattern); 0/undefined = run for totalSec. */
+  maxIterations?: number
 }
 
 const n = (v: number, min: number, max: number, dflt: number): number => {
@@ -26,6 +29,7 @@ export function deriveLoad(plan: PerfPlan): DerivedLoad {
   let executor: PerfExecutor = 'vus';
   let stages: PerfStage[] = [];
   let maxVus = 0;
+  let maxIterations = 0;
 
   if (plan.pattern === 'basic') {
     const b = plan.basic;
@@ -52,6 +56,16 @@ export function deriveLoad(plan: PerfPlan): DerivedLoad {
     const a = plan.arrivals;
     stages.push({ durationSec: n(a.durationSec, 1, 36000, 60), target: n(a.rate, 1, 100000, 50), ramp: false });
     maxVus = n(a.maxVus, 1, 20000, 200);
+  } else if (plan.pattern === 'count') {
+    // Fixed count: ramp 0 -> vus over rampUpSec (counted inside the deadline),
+    // then hold vus until the count or maxDurationSec, whichever comes first.
+    const c = plan.count ?? ({} as PerfPlan['count']);
+    const vus = n(c.vus, 1, 5000, 10);
+    const deadline = n(c.maxDurationSec, 1, 36000, 60);
+    const rampUp = Math.min(n(c.rampUpSec, 0, 36000, 0), deadline - 1);
+    if (rampUp > 0) stages.push({ durationSec: rampUp, target: vus, ramp: true });
+    stages.push({ durationSec: Math.max(1, deadline - Math.max(0, rampUp)), target: vus, ramp: false });
+    maxIterations = n(c.requests, 1, 10000000, 500);
   } else {
     // custom: stages as authored (VU-based)
     stages = (plan.custom.stages ?? []).map(st => ({
@@ -63,7 +77,7 @@ export function deriveLoad(plan: PerfPlan): DerivedLoad {
   }
 
   const totalSec = stages.reduce((sum, st) => sum + st.durationSec, 0);
-  return { executor, stages, maxVus, totalSec };
+  return { executor, stages, maxVus, totalSec, maxIterations };
 }
 
 /** Scheduled target (VUs or iterations/sec) at elapsed time tSec. A ramp stage

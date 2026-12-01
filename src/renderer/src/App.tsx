@@ -4,6 +4,7 @@
 import React, { useState, useEffect, useRef, useMemo, useCallback, lazy, Suspense } from 'react';
 import type { ApiRequest, Collection } from '../../shared/types';
 import { findFolder } from '../../shared/folder-tree';
+import { mergeExampleIntoRequest } from '../../shared/request-collection';
 import { libNameFromPath } from '../../shared/libraries';
 import { useStore } from './store';
 import { useAutoSave } from './hooks/useAutoSave';
@@ -536,26 +537,24 @@ export default function App () {
   }, [collections] );
 
   const activeTab = useMemo( () => tabs.find( t => t.id === activeTabId ) ?? null, [tabs, activeTabId] );
-  const activeBaseRequest = activeTab?.requestId ? requestsById.get( activeTab.requestId ) ?? null : null;
-  // When the tab is on an example, the example replaces the request: params,
-  // headers and body are sent verbatim, and a field it doesn't list is sent
-  // empty (not inherited). Method/URL/auth fall back to the base so it still runs.
+  // Resolve the open request from the tab's OWN collection first. Request ids can
+  // collide across collections (import/clone reuses them); the id->request map is
+  // last-collection-wins, so without this a duplicate id would show one copy while
+  // edits (scoped to the tab's collection) land on another - looking un-editable.
+  const activeBaseRequest = activeTab?.requestId
+    ? ( ( activeTab.collectionId ? collections[activeTab.collectionId]?.data.requests[activeTab.requestId] : undefined )
+        ?? requestsById.get( activeTab.requestId ) ?? null )
+    : null;
+  // When the tab is on an example, the example replaces the request (params,
+  // headers, body sent verbatim; a field it doesn't list is sent empty), except
+  // the endpoint (url), which is parent-owned and shared by every example. See
+  // mergeExampleIntoRequest for the exact rules.
   const activeRequest = useMemo( () => {
     if ( !activeBaseRequest ) return null;
     if ( !activeTab?.exampleId ) return activeBaseRequest;
     const ex = activeBaseRequest.examples?.find( e => e.id === activeTab.exampleId );
     if ( !ex ) return activeBaseRequest;
-    const o = ex.request ?? {};
-    return {
-      ...activeBaseRequest,
-      ...o,
-      params:  o.params  ?? [],
-      headers: o.headers ?? [],
-      body:    o.body    ?? { mode: 'none' },
-      // Variables are the exception to "replace": an example's own override the
-      // request's but inherit the ones it doesn't define.
-      variables: { ...activeBaseRequest.variables, ...(o.variables ?? {}) },
-    };
+    return mergeExampleIntoRequest( activeBaseRequest, ex );
   }, [activeBaseRequest, activeTab?.exampleId] );
 
   // Stable callback so <TabRow> memoization holds; a fresh inline arrow would
@@ -762,8 +761,9 @@ export default function App () {
 
           {/* Main area */}
           <main className="flex-1 min-w-0 flex flex-col min-h-0">
-            {/* Tab bar */}
-            {tabs.length > 0 && (
+            {/* Tab bar - only in the Collections section; tabs persist in the
+                store, so they reappear on return. Other sections show their own pane. */}
+            {sidebarTab === 'collections' && tabs.length > 0 && (
               <div className="flex items-center border-b border-surface-800 bg-surface-950 flex-shrink-0">
                 <div className="flex items-center overflow-x-auto flex-1 min-w-0">
                   {tabs.map( tab => {

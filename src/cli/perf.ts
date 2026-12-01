@@ -22,10 +22,11 @@
  *   --help                  Show this message
  *
  * Load-profile overrides (optional):
- *   --pattern basic|stepping|arrivals|custom
- *   --vus <n>               Basic: virtual users
- *   --duration <dur>        Basic hold / arrivals duration (e.g. 30, 90s, 5m, 1h30m)
+ *   --pattern basic|stepping|arrivals|custom|count
+ *   --vus <n>               Basic / count: virtual users
+ *   --duration <dur>        Basic hold / arrivals duration / count max duration (e.g. 30, 90s, 5m, 1h30m)
  *   --ramp-up <dur>  --ramp-down <dur>
+ *   --requests <n>          Count: total iterations to fire (stops at this or --duration)
  *   --rate <n>              Arrivals: iterations per second
  *   --max-vus <n>           Arrivals: concurrency cap
  *   --start-users <n> --step-users <n> --step-duration <dur> --max-users <n>
@@ -82,11 +83,14 @@ function applyOverrides(plan: PerfPlan, args: Record<string, string | boolean | 
   const num = (k: string): number | undefined => { const v = args[k]; return typeof v === 'string' && v.trim() !== '' && Number.isFinite(Number(v)) ? Number(v) : undefined; };
   const dur = (k: string): number | undefined => typeof args[k] === 'string' ? parseDurationSec(args[k] as string) : undefined;
 
-  if (typeof args.pattern === 'string' && ['basic', 'stepping', 'arrivals', 'custom'].includes(args.pattern)) p.pattern = args.pattern as PerfPlan['pattern'];
-  if (num('vus') !== undefined) p.basic.vus = num('vus')!;
-  if (dur('duration') !== undefined) { p.basic.durationSec = dur('duration')!; p.arrivals.durationSec = dur('duration')!; }
-  if (dur('ramp-up') !== undefined) p.basic.rampUpSec = dur('ramp-up')!;
+  // Plans saved before the count pattern existed have no `count`; seed a default.
+  if (!p.count) p.count = { requests: 500, vus: 10, rampUpSec: 0, maxDurationSec: 60 };
+  if (typeof args.pattern === 'string' && ['basic', 'stepping', 'arrivals', 'custom', 'count'].includes(args.pattern)) p.pattern = args.pattern as PerfPlan['pattern'];
+  if (num('vus') !== undefined) { p.basic.vus = num('vus')!; p.count.vus = num('vus')!; }
+  if (dur('duration') !== undefined) { p.basic.durationSec = dur('duration')!; p.arrivals.durationSec = dur('duration')!; p.count.maxDurationSec = dur('duration')!; }
+  if (dur('ramp-up') !== undefined) { p.basic.rampUpSec = dur('ramp-up')!; p.count.rampUpSec = dur('ramp-up')!; }
   if (dur('ramp-down') !== undefined) p.basic.rampDownSec = dur('ramp-down')!;
+  if (num('requests') !== undefined) p.count.requests = num('requests')!;
   if (num('rate') !== undefined) p.arrivals.rate = num('rate')!;
   if (num('max-vus') !== undefined) p.arrivals.maxVus = num('max-vus')!;
   if (num('start-users') !== undefined) p.stepping.startUsers = num('start-users')!;
@@ -167,6 +171,9 @@ async function main() {
     if (!found) { console.error(color('Error: the plan\'s request was not found in this workspace.', C.red)); process.exit(1); }
     const envVars = await buildEnvVars(env);
     payload.request = found;
+    // Pass the owning collection so folder/collection-level auth inheritance and
+    // scoped variables are resolved in runPerfPlan, matching a real send.
+    payload.collection = foundCol;
     payload.vars = { ...globals, ...(foundCol?.collectionVariables ?? {}), ...envVars };
     targetLabel = `${found.method} ${found.name}`;
   } else if (plan.target.kind === 'sequence') {

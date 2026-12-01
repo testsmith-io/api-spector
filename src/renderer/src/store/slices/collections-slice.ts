@@ -167,6 +167,20 @@ export interface CollectionsSliceActions {
 
 export type CollectionsSlice = CollectionsSliceState & CollectionsSliceActions
 
+/** The collection id that owns `requestId`. Request ids can collide across
+ *  collections (import/clone reuses them), so when the active tab is on this
+ *  request we prefer ITS collection - keeping the on-screen copy and the one
+ *  edits land on the same object. Otherwise fall back to the first collection
+ *  that holds the id (unchanged behaviour for unique ids). */
+function ownerCollectionId(get: () => FullState, requestId: string): string | undefined {
+  const st = get();
+  const tab = st.tabs.find(t => t.id === st.activeTabId);
+  if (tab?.requestId === requestId && tab.collectionId && st.collections[tab.collectionId]?.data.requests[requestId]) {
+    return tab.collectionId;
+  }
+  return Object.keys(st.collections).find(k => st.collections[k].data.requests[requestId]);
+}
+
 export const createCollectionsSlice: StateCreator<
   FullState,
   [['zustand/immer', never]],
@@ -184,6 +198,13 @@ export const createCollectionsSlice: StateCreator<
       if (!req.auth) req.auth = { type: 'none' };
       // Migration: pre-`soap`-protocol requests were identified by body.mode alone.
       if (!req.protocol && req.body.mode === 'soap') req.protocol = 'soap';
+      // Migration: the endpoint is now parent-owned and shared by all examples.
+      // Drop any url an older file stored on an example override; the example
+      // inherits the request's url at merge time. Loading stays non-destructive
+      // on disk (it is only rewritten on the next save).
+      for (const ex of req.examples ?? []) {
+        if (ex.request && 'url' in ex.request) delete ex.request.url;
+      }
     }
     // Ensure every folder has required arrays
     function sanitizeFolder(f: Folder) {
@@ -192,6 +213,16 @@ export const createCollectionsSlice: StateCreator<
       f.folders.forEach(sanitizeFolder);
     }
     sanitizeFolder(data.rootFolder);
+    // Warn when this collection reuses a request id already held by another loaded
+    // collection. Ids are meant to be unique; import/clone can duplicate them, which
+    // makes a request look un-editable (edits and the on-screen copy can diverge).
+    // Edits are disambiguated by the active tab's collection (see ownerCollectionId),
+    // but a collision is worth surfacing - re-importing regenerates ids.
+    const dupeIds = Object.keys(data.requests).filter(rid =>
+      Object.entries(s.collections).some(([cid, c]) => cid !== data.id && c.data.requests[rid]));
+    if (dupeIds.length) {
+      console.warn(`[collections] "${data.name}" shares request id(s) with another loaded collection: ${dupeIds.join(', ')}.`);
+    }
     s.collections[data.id] = { relPath, data, dirty: false };
   }),
 
@@ -477,8 +508,9 @@ export const createCollectionsSlice: StateCreator<
   },
 
   updateRequest: (id, patch) => set(s => {
-    const entry = Object.values(s.collections).find(c => c.data.requests[id]);
-    if (!entry) return;
+    const colId = ownerCollectionId(get, id);
+    const entry = colId ? s.collections[colId] : undefined;
+    if (!entry?.data.requests[id]) return;
     Object.assign(entry.data.requests[id], patch);
     entry.dirty = true;
   }),
@@ -487,8 +519,9 @@ export const createCollectionsSlice: StateCreator<
   addExample: (requestId, snapshot) => {
     const id = uuidv4();
     set(s => {
-      const entry = Object.values(s.collections).find(c => c.data.requests[requestId]);
-      if (!entry) return;
+      const colId = ownerCollectionId(get, requestId);
+      const entry = colId ? s.collections[colId] : undefined;
+      if (!entry?.data.requests[requestId]) return;
       const req = entry.data.requests[requestId];
       const list = req.examples ?? (req.examples = []);
       const example: RequestExample = {
@@ -507,15 +540,18 @@ export const createCollectionsSlice: StateCreator<
 
   addExampleFromRequest: (requestId) => {
     // Snapshot from committed (non-draft) state so structuredClone can't hit an Immer proxy.
-    const entry = Object.values(get().collections).find(c => c.data.requests[requestId]);
-    if (!entry) return null;
+    const colId = ownerCollectionId(get, requestId);
+    const entry = colId ? get().collections[colId] : undefined;
+    if (!entry?.data.requests[requestId]) return null;
     const req = entry.data.requests[requestId];
     const id = uuidv4();
     const example: RequestExample = {
       id,
       name: uniqueName('Example', (req.examples ?? []).map(e => e.name)),
+      // The endpoint is parent-owned and shared by all examples, so it is not
+      // snapshotted here - the example inherits the request's url at merge time.
       request: {
-        method: req.method, url: req.url,
+        method: req.method,
         headers: structuredClone(req.headers), params: structuredClone(req.params),
         auth: structuredClone(req.auth), body: structuredClone(req.body),
       },
@@ -524,8 +560,8 @@ export const createCollectionsSlice: StateCreator<
       source: 'saved',
     };
     set(s => {
-      const e = Object.values(s.collections).find(c => c.data.requests[requestId]);
-      if (!e) return;
+      const e = colId ? s.collections[colId] : undefined;
+      if (!e?.data.requests[requestId]) return;
       const r = e.data.requests[requestId];
       (r.examples ?? (r.examples = [])).push(example);
       e.dirty = true;
@@ -534,15 +570,20 @@ export const createCollectionsSlice: StateCreator<
   },
 
   updateExampleRequest: (requestId, exampleId, patch) => set(s => {
-    const entry = Object.values(s.collections).find(c => c.data.requests[requestId]);
+    const colId = ownerCollectionId(get, requestId);
+    const entry = colId ? s.collections[colId] : undefined;
     const ex = entry?.data.requests[requestId].examples?.find(e => e.id === exampleId);
     if (!entry || !ex) return;
-    ex.request = { ...ex.request, ...patch };
+    // The endpoint is parent-owned: an example never stores its own url. url edits
+    // are routed to the base request by the caller; strip any that slips through.
+    const { url: _url, ...rest } = patch;
+    ex.request = { ...ex.request, ...rest };
     entry.dirty = true;
   }),
 
   updateExampleResponse: (requestId, exampleId, response) => set(s => {
-    const entry = Object.values(s.collections).find(c => c.data.requests[requestId]);
+    const colId = ownerCollectionId(get, requestId);
+    const entry = colId ? s.collections[colId] : undefined;
     const ex = entry?.data.requests[requestId].examples?.find(e => e.id === exampleId);
     if (!entry || !ex) return;
     ex.response = response;
@@ -550,7 +591,8 @@ export const createCollectionsSlice: StateCreator<
   }),
 
   renameExample: (requestId, exampleId, name) => set(s => {
-    const entry = Object.values(s.collections).find(c => c.data.requests[requestId]);
+    const colId = ownerCollectionId(get, requestId);
+    const entry = colId ? s.collections[colId] : undefined;
     const ex = entry?.data.requests[requestId].examples?.find(e => e.id === exampleId);
     if (!entry || !ex) return;
     ex.name = name;
@@ -558,7 +600,8 @@ export const createCollectionsSlice: StateCreator<
   }),
 
   deleteExample: (requestId, exampleId) => set(s => {
-    const entry = Object.values(s.collections).find(c => c.data.requests[requestId]);
+    const colId = ownerCollectionId(get, requestId);
+    const entry = colId ? s.collections[colId] : undefined;
     const req = entry?.data.requests[requestId];
     if (!entry || !req?.examples) return;
     req.examples = req.examples.filter(e => e.id !== exampleId);
@@ -574,7 +617,8 @@ export const createCollectionsSlice: StateCreator<
 
   duplicateExample: (requestId, exampleId) => {
     // Snapshot from committed state (get): structuredClone throws on an Immer draft proxy.
-    const srcEntry = Object.values(get().collections).find(c => c.data.requests[requestId]);
+    const colId = ownerCollectionId(get, requestId);
+    const srcEntry = colId ? get().collections[colId] : undefined;
     const list = srcEntry?.data.requests[requestId].examples;
     const src = list?.find(e => e.id === exampleId);
     if (!src || !list) return;
@@ -585,8 +629,8 @@ export const createCollectionsSlice: StateCreator<
       createdAt: new Date().toISOString(),
     };
     set(s => {
-      const entry = Object.values(s.collections).find(c => c.data.requests[requestId]);
-      if (!entry) return;
+      const entry = colId ? s.collections[colId] : undefined;
+      if (!entry?.data.requests[requestId]) return;
       const req = entry.data.requests[requestId];
       (req.examples ?? (req.examples = [])).push(copy);
       entry.dirty = true;
@@ -594,7 +638,8 @@ export const createCollectionsSlice: StateCreator<
   },
 
   reorderExample: (requestId, fromId, toId) => set(s => {
-    const entry = Object.values(s.collections).find(c => c.data.requests[requestId]);
+    const colId = ownerCollectionId(get, requestId);
+    const entry = colId ? s.collections[colId] : undefined;
     const list = entry?.data.requests[requestId].examples;
     if (!entry || !list) return;
     const from = list.findIndex(e => e.id === fromId);
@@ -606,7 +651,8 @@ export const createCollectionsSlice: StateCreator<
   }),
 
   sortExamples: (requestId) => set(s => {
-    const entry = Object.values(s.collections).find(c => c.data.requests[requestId]);
+    const colId = ownerCollectionId(get, requestId);
+    const entry = colId ? s.collections[colId] : undefined;
     const list = entry?.data.requests[requestId].examples;
     if (!entry || !list) return;
     list.sort((a, b) => a.name.localeCompare(b.name, undefined, { sensitivity: 'base', numeric: true }));
@@ -617,8 +663,7 @@ export const createCollectionsSlice: StateCreator<
     // The active tab drives the panels via syncPanelsToActiveTab.
     const existing = s.tabs.find(t => t.requestId === requestId && t.exampleId === exampleId);
     if (existing) { s.activeTabId = existing.id; s.activeCollectionId = collectionId; syncPanelsToActiveTab(s); return; }
-    const ex = Object.values(s.collections).find(c => c.data.requests[requestId])
-      ?.data.requests[requestId].examples?.find(e => e.id === exampleId);
+    const ex = s.collections[collectionId]?.data.requests[requestId]?.examples?.find(e => e.id === exampleId);
     const tab = makeTab(requestId, collectionId, { protocol: protocolFor(s, requestId), exampleId });
     tab.lastResponse = ex?.response ?? null;
     s.tabs.push(tab);
@@ -628,8 +673,9 @@ export const createCollectionsSlice: StateCreator<
   }),
 
   renameRequest: (id, name) => set(s => {
-    const entry = Object.values(s.collections).find(c => c.data.requests[id]);
-    if (!entry) return;
+    const colId = ownerCollectionId(get, id);
+    const entry = colId ? s.collections[colId] : undefined;
+    if (!entry?.data.requests[id]) return;
     entry.data.requests[id].name = name;
     entry.dirty = true;
   }),
@@ -832,8 +878,9 @@ export const createCollectionsSlice: StateCreator<
   }),
 
   updateRequestTags: (requestId, tags) => set(s => {
-    const entry = Object.values(s.collections).find(c => c.data.requests[requestId]);
-    if (!entry) return;
+    const colId = ownerCollectionId(get, requestId);
+    const entry = colId ? s.collections[colId] : undefined;
+    if (!entry?.data.requests[requestId]) return;
     const req = entry.data.requests[requestId];
     req.meta = { ...req.meta, tags };
     entry.dirty = true;

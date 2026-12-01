@@ -21,6 +21,7 @@ function makePlan(name: string): PerfPlan {
     stepping: { startUsers: 5, stepUsers: 5, stepDurationSec: 30, maxUsers: 50, rampStepSec: 0, holdFinalSec: 0 },
     arrivals: { rate: 20, durationSec: 60, maxVus: 200 },
     custom: { stages: [{ durationSec: 30, target: 20, ramp: true }, { durationSec: 60, target: 20, ramp: false }, { durationSec: 15, target: 0, ramp: true }] },
+    count: { requests: 500, vus: 10, rampUpSec: 0, maxDurationSec: 60 },
     timeoutSec: 0,
     thresholds: [],
     thinkTime: { minSec: 0, maxSec: 0 },
