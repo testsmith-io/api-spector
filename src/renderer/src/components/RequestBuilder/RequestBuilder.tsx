@@ -151,9 +151,17 @@ export function RequestBuilder({ request }: Props) {
   }
 
   // On an example tab, edits update the example's overrides, not the base request.
+  // The endpoint is the exception: it is parent-owned and shared by every example,
+  // so a url change always lands on the base request (and thus every example),
+  // while the rest of the patch stays scoped to this example.
   function update(patch: Partial<ApiRequest>) {
-    if (activeAppTab?.exampleId) updateExampleRequest(request.id, activeAppTab.exampleId, patch);
-    else updateRequest(request.id, patch);
+    if (activeAppTab?.exampleId) {
+      const { url, ...rest } = patch;
+      if (url !== undefined) updateRequest(request.id, { url });
+      if (Object.keys(rest).length) updateExampleRequest(request.id, activeAppTab.exampleId, rest);
+    } else {
+      updateRequest(request.id, patch);
+    }
   }
 
   // Pasting a URL syncs its params into the Params tab: a `?a=1` query string

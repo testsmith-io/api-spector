@@ -38,9 +38,9 @@ function runInWorker(payload: PerfRunPayload, onProgress: (p: unknown) => void):
 
 export function registerPerfHandlers(ipc: IpcMain): void {
   handleIpc(ipc, IPC.perf.run, async (event: IpcMainInvokeEvent, payload: PerfRunPayload): Promise<PerfResult> => {
-    // Resolve env vars here (the worker can't reach the OS keychain) so a
-    // sequence/flow run gets fully-resolved values.
-    if ((payload.plan.target.kind === 'sequence' || payload.plan.target.kind === 'flow') && !payload.resolvedEnvVars) {
+    // Resolve env vars here (the worker can't reach the OS keychain) so every
+    // run — request, sequence, or flow — gets fully-resolved, decrypted values.
+    if (!payload.resolvedEnvVars) {
       payload.resolvedEnvVars = await buildEnvVars(payload.environment ?? null);
     }
     return runInWorker(payload, (p) => { if (!event.sender.isDestroyed()) event.sender.send(IPC.perf.progress, p); });

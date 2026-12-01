@@ -2,11 +2,10 @@
 // SPDX-License-Identifier: MIT
 
 // Performance (load) testing view. Plans target a request, sequence or Flow and shape
-// load with one of four patterns; the run happens in the main process (perf-runner.ts).
+// load with one of five patterns; the run happens in the main process (perf-runner.ts).
 
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { useStore } from '../../store';
-import { useVarValues } from '../../hooks/useVarValues';
 import { resolveEnvironmentById } from '../../hooks/useActiveEnvironment';
 import { useT } from '../../i18n';
 import { deriveLoad, targetAt, THRESHOLD_METRIC_LABELS, THRESHOLD_OP_LABELS } from '../../../../shared/perf-stages';
@@ -54,6 +53,7 @@ const PATTERNS: { id: PerfPattern; label: string; blurb: string }[] = [
   { id: 'basic', label: 'Basic', blurb: 'Hold a set number of users, with optional ramp up and down.' },
   { id: 'stepping', label: 'Stepping', blurb: 'Raise users in steps to find the breaking point.' },
   { id: 'arrivals', label: 'Arrivals', blurb: 'Open model: a target rate of iterations per second.' },
+  { id: 'count', label: 'Fixed count', blurb: 'Fire a fixed number of requests with N users; stop at the count or the time limit.' },
   { id: 'custom', label: 'Custom', blurb: 'Author your own stages (ramp / hold / spike).' },
 ];
 
@@ -189,7 +189,6 @@ export function PerformancePanel() {
   const workspacePath = useStore(s => s.workspacePath);
   const setWorkspace = useStore(s => s.setWorkspace);
   const activeId = useStore(s => s.activePerfPlanId);
-  const vars = useVarValues();
 
   const [running, setRunning] = useState(false);
   const [progress, setProgress] = useState<PerfProgress | null>(null);
@@ -226,6 +225,15 @@ export function PerformancePanel() {
     for (const c of Object.values(collections)) {
       const r = c.data.requests[plan.target.requestId];
       if (r) return r;
+    }
+    return null;
+  }, [collections, plan]);
+  // Owning collection of the selected request, so the main process can apply
+  // folder/collection-level auth inheritance and resolve its scoped variables.
+  const selectedRequestCollection = useMemo(() => {
+    if (plan?.target.kind !== 'request' || !plan.target.requestId) return null;
+    for (const c of Object.values(collections)) {
+      if (c.data.requests[plan.target.requestId]) return c.data;
     }
     return null;
   }, [collections, plan]);
@@ -269,7 +277,7 @@ export function PerformancePanel() {
         secretsConfig: workspace?.settings?.secrets,
       };
       const payload = plan.target.kind === 'request'
-        ? { plan, request: selectedRequest ?? undefined, vars }
+        ? { plan, request: selectedRequest ?? undefined, collection: selectedRequestCollection ?? undefined, ...common }
         : plan.target.kind === 'sequence'
           ? { plan, collection: sequenceInfo?.col, ...common }
           : {
@@ -311,6 +319,7 @@ export function PerformancePanel() {
   }
 
   const b = plan.basic, st = plan.stepping, ar = plan.arrivals;
+  const cnt = plan.count ?? { requests: 500, vus: 10, rampUpSec: 0, maxDurationSec: 60 };
   const think = plan.thinkTime ?? { minSec: 0, maxSec: 0 };
   const thresholds = plan.thresholds ?? [];
   const errorRate = result && result.iterations > 0 ? (result.iterationsFailed / result.iterations) * 100 : 0;
@@ -429,6 +438,12 @@ export function PerformancePanel() {
               <Num label={t('Rate')} value={ar.rate} min={1} max={100000} suffix={t('iter/s')} disabled={running} onChange={v => patch({ arrivals: { ...ar, rate: v } })} />
               <Num label={t('Duration')} value={ar.durationSec} min={1} max={36000} suffix={t('s')} disabled={running} onChange={v => patch({ arrivals: { ...ar, durationSec: v } })} />
               <Num label={t('Max users')} value={ar.maxVus} min={1} max={20000} disabled={running} onChange={v => patch({ arrivals: { ...ar, maxVus: v } })} />
+            </>}
+            {plan.pattern === 'count' && <>
+              <Num label={t('Requests')} value={cnt.requests} min={1} max={10000000} disabled={running} onChange={v => patch({ count: { ...cnt, requests: v } })} />
+              <Num label={t('Virtual users')} value={cnt.vus} min={1} max={5000} disabled={running} onChange={v => patch({ count: { ...cnt, vus: v } })} />
+              <Num label={t('Ramp up')} value={cnt.rampUpSec} max={36000} suffix={t('s')} disabled={running} onChange={v => patch({ count: { ...cnt, rampUpSec: v } })} />
+              <Num label={t('Max duration')} value={cnt.maxDurationSec} min={1} max={36000} suffix={t('s')} disabled={running} onChange={v => patch({ count: { ...cnt, maxDurationSec: v } })} />
             </>}
             {plan.pattern === 'custom' && (
               <div className="flex flex-col gap-1.5 w-full">

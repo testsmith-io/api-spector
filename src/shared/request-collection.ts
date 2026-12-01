@@ -1,8 +1,26 @@
 // Copyright (c) 2024-2026 Testsmith.io
 // SPDX-License-Identifier: MIT
 
-import type { Folder, Collection, ApiRequest, RunnerItem, AuthConfig, KeyValuePair, DataSet } from './types';
+import type { Folder, Collection, ApiRequest, RunnerItem, AuthConfig, KeyValuePair, DataSet, RequestExample } from './types';
 import { findFolder, orderedChildren } from './folder-tree';
+
+/** Effective request when an example is open: the example's overrides merged over
+ *  its parent. params/headers/body are replaced (a field the example doesn't list
+ *  is sent empty, not inherited); variables are inherited then overridden. The
+ *  endpoint (url) is parent-owned and shared by every example, so the base url
+ *  always wins - even over an older file whose example stored its own. */
+export function mergeExampleIntoRequest(base: ApiRequest, example: RequestExample): ApiRequest {
+  const o = example.request ?? {};
+  return {
+    ...base,
+    ...o,
+    url: base.url,
+    params:  o.params  ?? [],
+    headers: o.headers ?? [],
+    body:    o.body    ?? { mode: 'none' },
+    variables: { ...base.variables, ...(o.variables ?? {}) },
+  };
+}
 
 export type CollectedRequest = {
   request: ApiRequest

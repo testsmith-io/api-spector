@@ -2,8 +2,8 @@
 // SPDX-License-Identifier: MIT
 
 import { describe, it, expect } from 'vitest';
-import { buildRunPlan, buildSelectionRunPlan, collectTagged, expandRunPlanWithData, expandFolderDataSets, parseDataRow, stripEphemeralAuth } from '../shared/request-collection';
-import type { Collection, ApiRequest, RunnerItem, DataSet, Folder } from '../shared/types';
+import { buildRunPlan, buildSelectionRunPlan, collectTagged, expandRunPlanWithData, expandFolderDataSets, parseDataRow, stripEphemeralAuth, mergeExampleIntoRequest } from '../shared/request-collection';
+import type { Collection, ApiRequest, RunnerItem, DataSet, Folder, RequestExample } from '../shared/types';
 
 function req(id: string, name: string, extra: Partial<ApiRequest> = {}): ApiRequest {
   return {
@@ -547,5 +547,37 @@ describe('stripEphemeralAuth', () => {
     stripEphemeralAuth(col);
 
     expect(col.requests['r1'].auth).toEqual({ type: 'bearer', token: 'keep-me' });
+  });
+});
+
+describe('mergeExampleIntoRequest', () => {
+  const base = req('r1', 'Get thing', {
+    method: 'POST', url: 'https://api.example.com/v2/things',
+    variables: { token: 'parent', region: 'eu' },
+  });
+
+  it('inherits the parent url when the example omits one', () => {
+    const ex: RequestExample = { id: 'e1', name: 'Example', request: { params: [{ key: 'q', value: '1', enabled: true }] } };
+    expect(mergeExampleIntoRequest(base, ex).url).toBe('https://api.example.com/v2/things');
+  });
+
+  it('forces the parent url even when an old example stored its own (shared endpoint invariant)', () => {
+    const ex: RequestExample = { id: 'e2', name: 'Legacy', request: { url: 'https://old.example.com/stale', method: 'GET' } };
+    const merged = mergeExampleIntoRequest(base, ex);
+    expect(merged.url).toBe('https://api.example.com/v2/things'); // parent wins
+    expect(merged.method).toBe('GET');                            // non-url overrides still apply
+  });
+
+  it('replaces params/headers/body (empty when the example omits them) rather than inheriting', () => {
+    const withBody = req('r2', 'Has body', { headers: [{ key: 'X', value: '1', enabled: true }], params: [{ key: 'a', value: '1', enabled: true }], body: { mode: 'raw', raw: 'parent' } });
+    const merged = mergeExampleIntoRequest(withBody, { id: 'e3', name: 'Blank', request: {} });
+    expect(merged.params).toEqual([]);
+    expect(merged.headers).toEqual([]);
+    expect(merged.body).toEqual({ mode: 'none' });
+  });
+
+  it('inherits parent variables then overrides with the example\'s own', () => {
+    const ex: RequestExample = { id: 'e4', name: 'Vars', request: { variables: { token: 'example' } } };
+    expect(mergeExampleIntoRequest(base, ex).variables).toEqual({ token: 'example', region: 'eu' });
   });
 });
