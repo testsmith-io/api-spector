@@ -38,6 +38,17 @@ export function colorAlways(str: string, ...codes: string[]): string {
   return codes.join('') + str + C.reset;
 }
 
+// Exiting
+
+/** End the CLI with `code` once the event loop drains. Use instead of
+ *  process.exit() after HTTP traffic: on Windows, exiting while V8 recompiles
+ *  undici's WebAssembly parser in the background trips a libuv assertion that
+ *  replaces the exit code. A handle still open after `graceMs` is cut off. */
+export function exitWhenIdle(code: number, graceMs = 2000): void {
+  process.exitCode = code;
+  setTimeout(() => process.exit(), graceMs).unref();
+}
+
 // Arg parsing
 
 type ArgValue = string | boolean | string[];
