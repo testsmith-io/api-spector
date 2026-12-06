@@ -26,7 +26,7 @@ import { runFlow, type FlowEngineDeps, type FlowRunEvent, type FlowRunSummary } 
 import { buildFlowHtmlReport } from '../shared/flow-report';
 import { normalizeFlow, BLOCK_SPECS } from '../shared/flow-blocks';
 import {
-  C, color, parseArgs,
+  C, color, parseArgs, exitWhenIdle,
   loadWorkspace, loadCollections, loadEnvironments, loadFlows,
 } from './cli-common';
 
@@ -212,7 +212,8 @@ async function main() {
     summary = await runFlow(flow, deps, { envVars, globals });
   } catch (err) {
     console.error(color(`\n  Flow aborted: ${err instanceof Error ? err.message : String(err)}`, C.red));
-    process.exit(1);
+    exitWhenIdle(1);
+    return;
   }
 
   console.log('');
@@ -253,10 +254,10 @@ async function main() {
     console.log('');
   }
 
-  process.exit(summary.failed + summary.errors > 0 ? 1 : 0);
+  exitWhenIdle(summary.failed + summary.errors > 0 ? 1 : 0);
 }
 
 main().catch(err => {
   console.error(err);
-  process.exit(1);
+  exitWhenIdle(1);
 });

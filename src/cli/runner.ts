@@ -32,7 +32,7 @@ import { askVarsInRequest, resolveAskValues, missingAskMessages } from '../share
 import { runPlanConcurrent } from '../shared/run-concurrent';
 import { selectEnvironment } from '../shared/environments';
 import {
-  C, color, parseArgs,
+  C, color, parseArgs, exitWhenIdle,
   loadWorkspace, loadCollections, loadEnvironments,
 } from './cli-common';
 
@@ -542,10 +542,10 @@ async function main() {
     console.log(color(`  Report written: ${outputPath} (${outputFormat})\n`, C.gray));
   }
 
-  process.exit(summary.failed + summary.errors > 0 ? 1 : 0);
+  exitWhenIdle(summary.failed + summary.errors > 0 ? 1 : 0);
 }
 
 main().catch(err => {
   console.error(color(`Fatal: ${err.message}`, C.red));
-  process.exit(2);
+  exitWhenIdle(2);
 });
