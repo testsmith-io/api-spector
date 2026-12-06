@@ -18,6 +18,7 @@ import { isCollectionCollapsed, setCollectionCollapsed } from '../../lib/collaps
 import { collectTagged } from '../../../../shared/request-collection';
 import { InlineEdit } from '../common/InlineEdit';
 import { ConfirmDialog } from '../common/ConfirmDialog';
+import { Tooltip } from '../common/Tooltip';
 import { useConfirm } from '../common/useConfirm';
 import { DotsBtn } from '../common/ContextMenu';
 import { LibraryTreeGroup, requestNewLibrary } from './LibraryTreeGroup';
@@ -432,22 +433,24 @@ export function CollectionTree () {
                 </button>
               )}
             </div>
-            <button
-              onClick={() => setColExpand( c => ( { value: !c.value, seq: c.seq + 1 } ) )}
-              title={colExpand.value ? t( 'Collapse all collections' ) : t( 'Expand all collections' )}
-              aria-label={colExpand.value ? t( 'Collapse all collections' ) : t( 'Expand all collections' )}
-              className="shrink-0 w-6 h-6 flex items-center justify-center rounded text-surface-400 hover:text-surface-100 hover:bg-surface-800 transition-colors"
-            >
-              {colExpand.value ? <CollapseAllIcon /> : <ExpandAllIcon />}
-            </button>
-            <button
-              onClick={() => void requestNewLibrary( 'workspace' )}
-              title={t( 'New workspace library' )}
-              aria-label={t( 'New workspace library' )}
-              className="shrink-0 w-6 h-6 flex items-center justify-center rounded text-surface-400 hover:text-surface-100 hover:bg-surface-800 transition-colors"
-            >
-              <FileCodeIcon />
-            </button>
+            <Tooltip label={colExpand.value ? t( 'Collapse all collections' ) : t( 'Expand all collections' )} align="right">
+              <button
+                onClick={() => setColExpand( c => ( { value: !c.value, seq: c.seq + 1 } ) )}
+                aria-label={colExpand.value ? t( 'Collapse all collections' ) : t( 'Expand all collections' )}
+                className="shrink-0 w-6 h-6 flex items-center justify-center rounded text-surface-400 hover:text-surface-100 hover:bg-surface-800 transition-colors"
+              >
+                {colExpand.value ? <CollapseAllIcon /> : <ExpandAllIcon />}
+              </button>
+            </Tooltip>
+            <Tooltip label={t( 'New workspace library' )} align="right">
+              <button
+                onClick={() => void requestNewLibrary( 'workspace' )}
+                aria-label={t( 'New workspace library' )}
+                className="shrink-0 w-6 h-6 flex items-center justify-center rounded text-surface-400 hover:text-surface-100 hover:bg-surface-800 transition-colors"
+              >
+                <FileCodeIcon />
+              </button>
+            </Tooltip>
           </div>
         )}
         <div className="flex-1 overflow-y-auto">

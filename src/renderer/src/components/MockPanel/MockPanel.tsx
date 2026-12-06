@@ -7,6 +7,7 @@ import { cloudEnabled } from '../../lib/cloud-push';
 import { PushToCloudModal } from './PushToCloudModal';
 import { useT } from '../../i18n';
 import { useConfirm } from '../common/useConfirm';
+import { useToast, Toast } from '../common/Toast';
 import type { MockServer } from '../../../../shared/types';
 
 const { electron } = window;
@@ -34,6 +35,7 @@ export function MockPanel() {
 
   const [recorderError, setRecorderError] = useState('');
   const [copiedId, setCopiedId] = useState<string | null>(null);
+  const { toast, show: showToast } = useToast(5000);
 
   async function copyCloudUrl(e: React.MouseEvent, url: string, id: string) {
     e.stopPropagation();
@@ -127,13 +129,20 @@ export function MockPanel() {
         await electron.mockStart(latest);
         setRunning(mockId, true);
       }
-    } catch { /* errors shown in detail panel */ }
+    } catch (err) {
+      // Surface start failures (e.g. the port is already in use) instead of
+      // failing silently. Strip Electron's "invoking remote method" wrapper.
+      const raw = err instanceof Error ? err.message : String(err);
+      const msg = raw.replace(/^Error invoking remote method '[^']+':\s*(?:Error:\s*)?/, '');
+      showToast(entry.data.name ? `${entry.data.name}: ${msg}` : msg, false);
+    }
   }
 
   return (
     <div className="flex flex-col flex-1 min-h-0">
       {confirmDialog}
       {pushTarget && <PushToCloudModal mock={pushTarget} onClose={() => setPushTarget(null)} />}
+      <Toast toast={toast} />
 
       {/* Recorder section */}
       <div className="border-b border-surface-800 flex-shrink-0">
@@ -290,14 +299,14 @@ export function MockPanel() {
                     <>
                       <button
                         onClick={e => copyCloudUrl(e, mock.cloud!.url, mock.id)}
-                        className="text-[10px] px-1 py-0.5 rounded text-blue-400/70 hover:text-blue-300 transition-colors"
+                        className="text-sm w-6 h-6 inline-flex items-center justify-center leading-none rounded text-blue-400/70 hover:text-blue-300 transition-colors"
                         title={t('Copy cloud link')}
                       >
                         {copiedId === mock.id ? '✓' : '🔗'}
                       </button>
                       <button
                         onClick={e => { e.stopPropagation(); void electron.openExternal(mock.cloud!.url); }}
-                        className="text-[10px] px-1 py-0.5 rounded text-blue-400/70 hover:text-blue-300 transition-colors"
+                        className="text-sm w-6 h-6 inline-flex items-center justify-center leading-none rounded text-blue-400/70 hover:text-blue-300 transition-colors"
                         title={t('Open cloud mock')}
                       >
                         ↗
@@ -306,7 +315,7 @@ export function MockPanel() {
                   )}
                   <button
                     onClick={e => toggleRunning(e, mock.id)}
-                    className={`text-[10px] px-1.5 py-0.5 rounded transition-colors ${
+                    className={`text-sm w-6 h-6 inline-flex items-center justify-center leading-none rounded transition-colors ${
                       entry.running
                         ? 'text-emerald-400 hover:text-red-400'
                         : 'text-surface-400 hover:text-emerald-400 opacity-0 group-hover:opacity-100'
@@ -318,7 +327,7 @@ export function MockPanel() {
                   {cloudEnabled() && (
                     <button
                       onClick={e => { e.stopPropagation(); setPushTarget(mock); }}
-                      className="text-[10px] px-1 py-0.5 rounded text-surface-500 hover:text-blue-400 opacity-0 group-hover:opacity-100 transition-colors"
+                      className="text-sm w-6 h-6 inline-flex items-center justify-center leading-none rounded text-surface-500 hover:text-blue-400 opacity-0 group-hover:opacity-100 transition-colors"
                       title={t('Push to cloud (choose routes)')}
                     >
                       ☁
@@ -326,7 +335,7 @@ export function MockPanel() {
                   )}
                   <button
                     onClick={e => handleDelete(e, mock.id)}
-                    className="text-[10px] px-1 py-0.5 rounded text-surface-500 hover:text-red-400 opacity-0 group-hover:opacity-100 transition-colors"
+                    className="text-sm w-6 h-6 inline-flex items-center justify-center leading-none rounded text-surface-500 hover:text-red-400 opacity-0 group-hover:opacity-100 transition-colors"
                     title={t('Delete')}
                   >
                     ✕

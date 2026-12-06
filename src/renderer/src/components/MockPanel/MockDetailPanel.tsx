@@ -1,7 +1,7 @@
 // Copyright (c) 2024-2026 Testsmith.io
 // SPDX-License-Identifier: MIT
 
-import React, { useState, useMemo } from 'react';
+import React, { useState, useMemo, useEffect } from 'react';
 import CodeMirror from '@uiw/react-codemirror';
 import { json } from '@codemirror/lang-json';
 import { javascript } from '@codemirror/lang-javascript';
@@ -139,25 +139,30 @@ function BodyMatchers({
 
 // Route row
 
+// A route row. Controlled by the panel: `editing`/`draft`/`setDraft` are lifted
+// so the Save/Cancel/Delete action bar can live in the panel footer (outside the
+// scroll). When not editing, `draft` equals `route` (only used for display).
 function RouteRow({
   route,
-  onSave,
+  editing,
+  draft,
+  setDraft,
+  onEdit,
   onDelete,
   onDuplicate,
-  initialEditing = false,
 }: {
   readonly route: MockRoute
-  readonly onSave: (r: MockRoute) => void
+  readonly editing: boolean
+  readonly draft: MockRoute
+  readonly setDraft: (fn: (d: MockRoute) => MockRoute) => void
+  readonly onEdit: () => void
   readonly onDelete: () => void
   readonly onDuplicate: () => void
-  readonly initialEditing?: boolean
 }) {
   const t = useT();
-  const [editing,      setEditing]      = useState(initialEditing);
-  const [draft,        setDraft]        = useState(route);
   const [scriptOpen,   setScriptOpen]   = useState(!!(route.script?.trim()));
   const [scenarioOpen, setScenarioOpen] = useState(!!(route.scenario?.trim()));
-  const condCount = (route.matchQuery?.length ?? 0) + (route.matchHeaders?.length ?? 0) + (route.matchBody?.length ?? 0);
+  const condCount = (draft.matchQuery?.length ?? 0) + (draft.matchHeaders?.length ?? 0) + (draft.matchBody?.length ?? 0);
   const [condOpen,     setCondOpen]     = useState(condCount > 0);
 
   // Derive path param names (e.g. /users/:id -> ['id'])
@@ -206,21 +211,24 @@ function RouteRow({
           <span className="text-[11px] text-surface-600 shrink-0">{draft.delay}ms</span>
         ) : null}
         <button
-          onClick={() => { setDraft(route); setEditing(true); }}
-          className="opacity-0 group-hover:opacity-100 text-xs text-surface-600 hover:text-surface-200 transition-opacity px-1"
+          onClick={onEdit}
+          className="opacity-0 group-hover:opacity-100 h-6 px-1.5 inline-flex items-center rounded text-xs text-surface-600 hover:text-surface-200 transition-opacity"
         >
           {t('Edit')}
         </button>
         <button
           onClick={onDuplicate}
-          className="opacity-0 group-hover:opacity-100 text-xs text-surface-600 hover:text-blue-400 transition-opacity"
+          className="opacity-0 group-hover:opacity-100 h-6 w-6 inline-flex items-center justify-center leading-none rounded text-sm text-surface-600 hover:text-blue-400 transition-opacity"
           title={t('Duplicate route')}
+          aria-label={t('Duplicate route')}
         >
           ⧉
         </button>
         <button
           onClick={onDelete}
-          className="opacity-0 group-hover:opacity-100 text-xs text-surface-600 hover:text-red-400 transition-opacity"
+          className="opacity-0 group-hover:opacity-100 h-6 w-6 inline-flex items-center justify-center leading-none rounded text-sm text-surface-600 hover:text-red-400 transition-opacity"
+          title={t('Delete route')}
+          aria-label={t('Delete route')}
         >
           ✕
         </button>
@@ -480,23 +488,6 @@ function RouteRow({
         )}
       </div>
 
-      <div className="flex gap-2 pt-1 border-t border-surface-800">
-        <button
-          onClick={() => { onSave(draft); setEditing(false); }}
-          className="px-4 py-1.5 bg-blue-600 hover:bg-blue-500 rounded text-sm font-medium transition-colors"
-        >
-          {t('Save route')}
-        </button>
-        <button
-          onClick={() => setEditing(false)}
-          className="px-4 py-1.5 bg-surface-800 hover:bg-surface-700 rounded text-sm transition-colors"
-        >
-          {t('Cancel')}
-        </button>
-        <button onClick={onDelete} className="ml-auto px-4 py-1.5 text-red-400 hover:text-red-300 text-sm">
-          {t('Delete route')}
-        </button>
-      </div>
     </div>
   );
 }
@@ -669,8 +660,13 @@ export function MockDetailPanel({ mockId }: { readonly mockId: string }) {
   const [clientCert, setClientCert] = useState(entry?.data.tls?.clientCertPath ?? '');
   const [clientKey,  setClientKey]  = useState(entry?.data.tls?.clientKeyPath ?? '');
   const [rejectUnauthorized, setRejectUnauthorized] = useState(entry?.data.tls?.rejectUnauthorized !== false);
+  const [fwdOpen,    setFwdOpen]    = useState<boolean>(!!entry?.data.proxyBaseUrl);
   const [error,      setError]      = useState<string | null>(null);
-  const [newRouteId, setNewRouteId] = useState<string | null>(null);
+  // Route editing is lifted here so the Save/Cancel/Delete action bar renders in
+  // the panel footer (outside the scrollable route list).
+  const [editingRouteId, setEditingRouteId] = useState<string | null>(null);
+  const [routeDraft, setRouteDraft] = useState<MockRoute | null>(null);
+  const updateDraft = (fn: (d: MockRoute) => MockRoute) => setRouteDraft(d => (d ? fn(d) : d));
   const [activeTab,  setActiveTab]  = useState<'routes' | 'requests'>('routes');
   const [showPush,   setShowPush]   = useState(false);
   // One-time, dismissible nudge toward the hosted-mock feature. Dismissal is a
@@ -682,6 +678,20 @@ export function MockDetailPanel({ mockId }: { readonly mockId: string }) {
     setNudgeDismissed(true);
     try { localStorage.setItem('apispector.pushMockNudge.dismissed', '1'); } catch { /* ignore */ }
   }
+
+  // Resync the forwarding/TLS drafts when switching to a different mock.
+  useEffect(() => {
+    const d = entry?.data;
+    setProxyDraft(d?.proxyBaseUrl ?? '');
+    setCaCert(d?.tls?.caCertPath ?? '');
+    setClientCert(d?.tls?.clientCertPath ?? '');
+    setClientKey(d?.tls?.clientKeyPath ?? '');
+    setRejectUnauthorized(d?.tls?.rejectUnauthorized !== false);
+    setFwdOpen(!!d?.proxyBaseUrl);
+    setEditingRouteId(null);
+    setRouteDraft(null);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [entry?.data.id]);
 
   if (!entry) return null;
   const { data: mock, running } = entry;
@@ -725,14 +735,49 @@ export function MockDetailPanel({ mockId }: { readonly mockId: string }) {
       headers: {},
       body: '{\n  "message": "ok"\n}',
     };
-    setNewRouteId(route.id);
     setActiveTab('routes');
     save({ ...mock, routes: [...routes, route] });
+    startEditRoute(route);
   }
+
+  // Route editing actions (the action bar lives in the footer).
+  function startEditRoute(route: MockRoute) {
+    setEditingRouteId(route.id);
+    setRouteDraft(JSON.parse(JSON.stringify(route)) as MockRoute);
+  }
+  function cancelEditRoute() {
+    setEditingRouteId(null);
+    setRouteDraft(null);
+  }
+  function saveEditRoute() {
+    if (!routeDraft || !editingRouteId) return;
+    save({ ...mock, routes: routes.map(r => r.id === editingRouteId ? routeDraft : r) });
+    cancelEditRoute();
+  }
+  function deleteEditingRoute() {
+    if (!editingRouteId) return;
+    const id = editingRouteId;
+    const r = routes.find(x => x.id === id);
+    confirm(t('Delete route ":method :path"?', { method: r?.method ?? '', path: r?.path ?? '' }), () => {
+      save({ ...mock, routes: routes.filter(x => x.id !== id) });
+      cancelEditRoute();
+    });
+  }
+  // The route being edited, and whether its draft can be saved.
+  const savedEditingRoute = routes.find(r => r.id === editingRouteId);
+  const routeDirty = !!routeDraft && JSON.stringify(routeDraft) !== JSON.stringify(savedEditingRoute);
+  const routeValid = !!routeDraft && routeDraft.path.trim() !== '' && routeDraft.statusCode >= 100 && routeDraft.statusCode <= 599;
 
   function saveMeta() {
     const port = Number(portDraft);
     if (!port || port < 1 || port > 65535) return;
+    save({ ...mock, name: nameDraft, port });
+    setEditMeta(false);
+  }
+
+  // Forwarding (proxy + optional TLS to the upstream). Its own always-visible
+  // section, so it is discoverable without entering the name/port editor.
+  function saveForwarding() {
     const proxy = proxyDraft.trim() || undefined;
     // TLS only applies to a forward; keep it only when there is a proxy and at
     // least one meaningful field, so a plain forward stores no tls block.
@@ -745,8 +790,7 @@ export function MockDetailPanel({ mockId }: { readonly mockId: string }) {
           rejectUnauthorized,
         }
       : undefined;
-    save({ ...mock, name: nameDraft, port, proxyBaseUrl: proxy, tls });
-    setEditMeta(false);
+    save({ ...mock, proxyBaseUrl: proxy, tls });
   }
 
   return (
@@ -774,64 +818,12 @@ export function MockDetailPanel({ mockId }: { readonly mockId: string }) {
               <button onClick={saveMeta} className="px-3 py-1 bg-blue-600 hover:bg-blue-500 rounded text-sm transition-colors">{t('Save')}</button>
               <button onClick={() => setEditMeta(false)} className="px-3 py-1 bg-surface-800 hover:bg-surface-700 rounded text-sm transition-colors">{t('Cancel')}</button>
             </div>
-            <div className="flex items-center gap-2">
-              <label className="text-xs text-surface-400 shrink-0" htmlFor="mock-proxy-url">{t('Proxy unmatched to')}</label>
-              <input
-                id="mock-proxy-url"
-                value={proxyDraft}
-                onChange={e => setProxyDraft(e.target.value)}
-                onKeyDown={e => { if (e.key === 'Enter') saveMeta(); if (e.key === 'Escape') setEditMeta(false); }}
-                placeholder="https://api.example.com"
-                className="flex-1 max-w-md bg-surface-800 border border-surface-700 rounded px-2 py-1 text-sm font-mono focus:outline-none focus:border-blue-500 placeholder-surface-700"
-              />
-              <span className="text-[11px] text-surface-600">{t('Forward requests that match no route to this real server (optional).')}</span>
-            </div>
-            {proxyDraft.trim() && (
-              <div className="flex flex-col gap-1.5 pl-1 border-l-2 border-surface-800 ml-1">
-                <span className="text-[10px] text-surface-500 uppercase tracking-wider">{t('Certificate for the forwarded endpoint (optional)')}</span>
-                <div className="grid grid-cols-3 gap-2">
-                  <input
-                    value={caCert}
-                    onChange={e => setCaCert(e.target.value)}
-                    placeholder={t('CA cert path')}
-                    className="bg-surface-800 border border-surface-700 rounded px-2 py-1 text-xs font-mono focus:outline-none focus:border-blue-500 placeholder-surface-700"
-                  />
-                  <input
-                    value={clientCert}
-                    onChange={e => setClientCert(e.target.value)}
-                    placeholder={t('Client cert path')}
-                    className="bg-surface-800 border border-surface-700 rounded px-2 py-1 text-xs font-mono focus:outline-none focus:border-blue-500 placeholder-surface-700"
-                  />
-                  <input
-                    value={clientKey}
-                    onChange={e => setClientKey(e.target.value)}
-                    placeholder={t('Client key path')}
-                    className="bg-surface-800 border border-surface-700 rounded px-2 py-1 text-xs font-mono focus:outline-none focus:border-blue-500 placeholder-surface-700"
-                  />
-                </div>
-                <label className="flex items-center gap-2 cursor-pointer text-[11px] text-surface-400">
-                  <input
-                    type="checkbox"
-                    checked={!rejectUnauthorized}
-                    onChange={e => setRejectUnauthorized(!e.target.checked)}
-                    className="accent-blue-500"
-                  />
-                  <span>{t('Skip TLS verify (dev / self-signed upstream)')}</span>
-                </label>
-                <span className="text-[11px] text-surface-600">{t('Client cert and key enable mutual TLS to the upstream. Leave all blank for a plain forward.')}</span>
-              </div>
-            )}
           </div>
         ) : (
           <button
-            onClick={() => {
-              setNameDraft(mock.name); setPortDraft(String(mock.port)); setProxyDraft(mock.proxyBaseUrl ?? '');
-              setCaCert(mock.tls?.caCertPath ?? ''); setClientCert(mock.tls?.clientCertPath ?? '');
-              setClientKey(mock.tls?.clientKeyPath ?? ''); setRejectUnauthorized(mock.tls?.rejectUnauthorized !== false);
-              setEditMeta(true);
-            }}
+            onClick={() => { setNameDraft(mock.name); setPortDraft(String(mock.port)); setEditMeta(true); }}
             className="flex items-center gap-2 hover:text-blue-400 transition-colors group"
-            title={t('Click to edit name, port, and proxy')}
+            title={t('Click to edit name and port')}
           >
             <span className="text-sm font-semibold">{mock.name}</span>
             <span className="text-surface-600 text-sm font-mono">:{mock.port}</span>
@@ -917,6 +909,51 @@ export function MockDetailPanel({ mockId }: { readonly mockId: string }) {
         </div>
       </div>
 
+      {/* Forwarding: send unmatched requests to a real upstream. Always visible
+          so it is discoverable without opening the name/port editor. */}
+      <div className="px-5 py-2 border-b border-surface-800 flex-shrink-0 bg-surface-950">
+        <button
+          onClick={() => setFwdOpen(o => !o)}
+          className="flex items-center gap-1.5 text-[11px] text-surface-400 uppercase tracking-wider hover:text-white transition-colors"
+        >
+          <span className="text-[22px] leading-none">{fwdOpen ? '▾' : '▸'}</span>
+          <span>⇄ {t('Forward unmatched requests')}</span>
+          {mock.proxyBaseUrl
+            ? <span className="normal-case tracking-normal font-normal text-amber-400/90 ml-1 font-mono truncate max-w-[280px]">{mock.proxyBaseUrl}</span>
+            : <span className="normal-case tracking-normal font-normal text-surface-600 ml-1">{t('off')}</span>}
+        </button>
+        {fwdOpen && (
+          <div className="mt-2 flex flex-col gap-2">
+            <div className="flex items-center gap-2">
+              <input
+                value={proxyDraft}
+                onChange={e => setProxyDraft(e.target.value)}
+                onKeyDown={e => { if (e.key === 'Enter') saveForwarding(); }}
+                placeholder="https://api.example.com"
+                className="flex-1 max-w-md bg-surface-800 border border-surface-700 rounded px-2 py-1 text-sm font-mono focus:outline-none focus:border-blue-500 placeholder-surface-700"
+              />
+              <button onClick={saveForwarding} className="px-3 py-1 bg-blue-600 hover:bg-blue-500 rounded text-xs font-medium transition-colors">{t('Save')}</button>
+            </div>
+            <span className="text-[11px] text-surface-600">{t('Requests that match no route are forwarded here (path and query preserved). Leave blank to return 404.')}</span>
+            {proxyDraft.trim() && (
+              <div className="flex flex-col gap-1.5 pl-1 border-l-2 border-surface-800 ml-1">
+                <span className="text-[10px] text-surface-500 uppercase tracking-wider">{t('Certificate for the forwarded endpoint (optional)')}</span>
+                <div className="grid grid-cols-3 gap-2 max-w-md">
+                  <input value={caCert} onChange={e => setCaCert(e.target.value)} placeholder={t('CA cert path')} className="bg-surface-800 border border-surface-700 rounded px-2 py-1 text-xs font-mono focus:outline-none focus:border-blue-500 placeholder-surface-700" />
+                  <input value={clientCert} onChange={e => setClientCert(e.target.value)} placeholder={t('Client cert path')} className="bg-surface-800 border border-surface-700 rounded px-2 py-1 text-xs font-mono focus:outline-none focus:border-blue-500 placeholder-surface-700" />
+                  <input value={clientKey} onChange={e => setClientKey(e.target.value)} placeholder={t('Client key path')} className="bg-surface-800 border border-surface-700 rounded px-2 py-1 text-xs font-mono focus:outline-none focus:border-blue-500 placeholder-surface-700" />
+                </div>
+                <label className="flex items-center gap-2 cursor-pointer text-[11px] text-surface-400">
+                  <input type="checkbox" checked={!rejectUnauthorized} onChange={e => setRejectUnauthorized(!e.target.checked)} className="accent-blue-500" />
+                  <span>{t('Skip TLS verify (dev / self-signed upstream)')}</span>
+                </label>
+                <span className="text-[11px] text-surface-600">{t('Client cert and key enable mutual TLS to the upstream. Leave all blank for a plain forward.')}</span>
+              </div>
+            )}
+          </div>
+        )}
+      </div>
+
       {/* Activation nudge: only for workspaces not yet connected to the cloud.
           Once connected, the header "Push to cloud" button is the single entry
           point, so there is no duplicate CTA here. Dismissible (per viewer). */}
@@ -957,7 +994,7 @@ export function MockDetailPanel({ mockId }: { readonly mockId: string }) {
           >
             {t(tab)}
             {tab === 'routes' && routes.length > 0 && (
-              <span className="ml-1.5 bg-surface-700 text-surface-300 rounded px-1.5 py-0.5 text-[10px]">
+              <span className="ml-1.5 bg-blue-600 text-white rounded px-1.5 py-0.5 text-[10px]">
                 {routes.length}
               </span>
             )}
@@ -969,7 +1006,8 @@ export function MockDetailPanel({ mockId }: { readonly mockId: string }) {
       <div className="flex-1 min-h-0 overflow-hidden">
         {activeTab === 'routes' && (
           <div className="flex flex-col h-full min-h-0">
-            <div className="flex-1 overflow-y-auto">
+            {/* Only the route list scrolls; the action bar + "Add route" stay pinned below. */}
+            <div className="flex-1 min-h-0 overflow-y-auto">
               {routes.length === 0 ? (
                 <div className="flex flex-col items-center justify-center h-full gap-3">
                   <p className="text-surface-400 text-sm">{t('No routes defined.')}</p>
@@ -981,26 +1019,52 @@ export function MockDetailPanel({ mockId }: { readonly mockId: string }) {
                   </button>
                 </div>
               ) : (
-                routes.map(route => (
-                  <RouteRow
-                    key={route.id}
-                    route={route}
-                    onSave={updated => {
-                      save({ ...mock, routes: routes.map(r => r.id === route.id ? updated : r) });
-                      setNewRouteId(null);
-                    }}
-                    onDelete={() => confirm(t('Delete route ":method :path"?', { method: route.method, path: route.path }), () => save({ ...mock, routes: routes.filter(r => r.id !== route.id) }))}
-                    onDuplicate={() => {
-                      const copy = { ...route, id: uuidv4() };
-                      const idx = routes.indexOf(route);
-                      const next = [...routes.slice(0, idx + 1), copy, ...routes.slice(idx + 1)];
-                      save({ ...mock, routes: next });
-                    }}
-                    initialEditing={route.id === newRouteId}
-                  />
-                ))
+                routes.map(route => {
+                  const isEditing = editingRouteId === route.id;
+                  return (
+                    <RouteRow
+                      key={route.id}
+                      route={route}
+                      editing={isEditing}
+                      draft={isEditing && routeDraft ? routeDraft : route}
+                      setDraft={updateDraft}
+                      onEdit={() => startEditRoute(route)}
+                      onDelete={() => confirm(t('Delete route ":method :path"?', { method: route.method, path: route.path }), () => {
+                        save({ ...mock, routes: routes.filter(r => r.id !== route.id) });
+                        if (editingRouteId === route.id) cancelEditRoute();
+                      })}
+                      onDuplicate={() => {
+                        const copy = { ...route, id: uuidv4() };
+                        const idx = routes.indexOf(route);
+                        const next = [...routes.slice(0, idx + 1), copy, ...routes.slice(idx + 1)];
+                        save({ ...mock, routes: next });
+                      }}
+                    />
+                  );
+                })
               )}
             </div>
+            {/* Route action bar: only while editing, directly above "Add route". */}
+            {editingRouteId && (
+              <div className="flex items-center gap-2 px-4 py-2 border-t border-surface-800 flex-shrink-0 bg-surface-950">
+                <button
+                  onClick={saveEditRoute}
+                  disabled={!routeDirty || !routeValid}
+                  className="px-4 py-1.5 bg-blue-600 hover:bg-blue-500 disabled:bg-surface-800 disabled:text-surface-600 rounded text-sm font-medium transition-colors"
+                >
+                  {t('Save route')}
+                </button>
+                <button
+                  onClick={cancelEditRoute}
+                  className="px-4 py-1.5 bg-surface-800 hover:bg-surface-700 rounded text-sm transition-colors"
+                >
+                  {t('Cancel')}
+                </button>
+                <button onClick={deleteEditingRoute} className="ml-auto px-4 py-1.5 text-red-400 hover:text-red-300 text-sm">
+                  {t('Delete route')}
+                </button>
+              </div>
+            )}
             {routes.length > 0 && (
               <div className="px-4 py-3 border-t border-surface-800 flex-shrink-0">
                 <button

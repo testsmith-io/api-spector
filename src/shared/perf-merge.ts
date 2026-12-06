@@ -124,12 +124,16 @@ export function finalizeMergedResult(
   return { ...base, thresholds: evaluated, passed: evaluated.length ? evaluated.every(t => t.passed) : true };
 }
 
-/** Each shard's iteration contribution, labelled, for the report/results view. */
+/** Each shard's labelled contribution (iterations, throughput, latency), for the
+ *  report and the per-worker results table. */
 export function shardBreakdown(details: PerfShardDetail[], labels: string[]): PerfShardSummary[] {
   return details.map((d, i) => ({
     label: labels[i] ?? `shard ${i + 1}`,
     iterations: d.iterations,
     iterationsFailed: d.iterationsFailed,
+    iterationsPerSec: d.durationMs > 0 ? (d.iterations / d.durationMs) * 1000 : 0,
+    p95: histPercentile(d.iterHist, 95),
+    meanMs: d.iterHist.count > 0 ? d.iterHist.sum / d.iterHist.count : 0,
   }));
 }
 

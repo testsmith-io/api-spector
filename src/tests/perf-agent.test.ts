@@ -97,12 +97,15 @@ describe('shardBreakdown + report distribution section', () => {
     statusCounts: {}, errors: {}, iterHist: histFromSamples([]), reqHist: histFromSamples([]), steps: [], series: [],
   });
 
-  it('labels each shard with its iteration count', () => {
+  it('labels each shard with its iteration count, throughput and latency', () => {
     const bd = shardBreakdown([mkDetail(10, 1), mkDetail(8, 0)], ['local #1', 'http://host:8787']);
-    expect(bd).toEqual([
+    expect(bd.map(s => ({ label: s.label, iterations: s.iterations, iterationsFailed: s.iterationsFailed }))).toEqual([
       { label: 'local #1', iterations: 10, iterationsFailed: 1 },
       { label: 'http://host:8787', iterations: 8, iterationsFailed: 0 },
     ]);
+    // durationMs is 1000 in mkDetail, so iter/s equals the iteration count.
+    expect(bd[0].iterationsPerSec).toBeCloseTo(10, 5);
+    expect(typeof bd[0].p95).toBe('number');
   });
 
   it('report shows a Distribution section for a multi-shard result', () => {
@@ -114,8 +117,8 @@ describe('shardBreakdown + report distribution section', () => {
       bytes: 0, bytesPerSec: 0, statusCounts: {}, errors: {}, steps: [], series: [],
       peakVus: 2, droppedArrivals: 0, stopped: false, thresholds: [], passed: true,
       shards: 2, shardBreakdown: [
-        { label: 'local #1', iterations: 10, iterationsFailed: 1 },
-        { label: 'http://host:8787', iterations: 8, iterationsFailed: 0 },
+        { label: 'local #1', iterations: 10, iterationsFailed: 1, iterationsPerSec: 10, p95: 20, meanMs: 15 },
+        { label: 'http://host:8787', iterations: 8, iterationsFailed: 0, iterationsPerSec: 8, p95: 18, meanMs: 12 },
       ],
     } as PerfResult;
     const html = perfReportToHtml(result, { planName: 'p' });

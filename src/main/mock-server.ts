@@ -639,7 +639,11 @@ export async function startMock(server: MockServer): Promise<void> {
   });
 
   await new Promise<void>((resolve, reject) => {
-    httpServer.once('error', reject);
+    httpServer.once('error', (err: NodeJS.ErrnoException) => {
+      reject(err.code === 'EADDRINUSE'
+        ? new Error(`Port ${server.port} is already in use. Another mock server or app is already on it; pick a different port.`)
+        : err);
+    });
     httpServer.listen(server.port, '127.0.0.1', resolve);
   });
 

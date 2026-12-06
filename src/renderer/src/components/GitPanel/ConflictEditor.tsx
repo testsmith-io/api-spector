@@ -145,7 +145,7 @@ export function ConflictEditor({ path, onClose, onResolved }: { readonly path: s
                     <span className="uppercase tracking-wider text-surface-500 font-semibold">{t('Conflict :n', { n: idx + 1 })}</span>
                     <div className="ml-auto flex gap-1">
                       <button onClick={() => choose(partIndex, 'ours')}   className={`px-1.5 py-0.5 rounded transition-colors ${p.choice === 'ours' ? 'bg-emerald-800 text-white' : 'bg-surface-700 hover:bg-emerald-900/50 hover:text-emerald-300'}`}>{t('Ours')}</button>
-                      <button onClick={() => choose(partIndex, 'theirs')} className={`px-1.5 py-0.5 rounded transition-colors ${p.choice === 'theirs' ? 'bg-blue-800 text-white' : 'bg-surface-700 hover:bg-blue-900/50 hover:text-blue-300'}`}>{t('Theirs')}</button>
+                      <button onClick={() => choose(partIndex, 'theirs')} className={`px-1.5 py-0.5 rounded transition-colors ${p.choice === 'theirs' ? 'bg-blue-700 text-white' : 'bg-surface-700 hover:bg-blue-900/50 hover:text-blue-300'}`}>{t('Theirs')}</button>
                       <button onClick={() => choose(partIndex, 'both')}   className={`px-1.5 py-0.5 rounded transition-colors ${p.choice === 'both' ? 'bg-surface-500 text-white' : 'bg-surface-700 hover:bg-surface-600'}`}>{t('Both')}</button>
                     </div>
                   </div>

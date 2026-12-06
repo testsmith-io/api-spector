@@ -12,8 +12,26 @@ import { STORAGE_KEYS } from '../../lib/storage-keys';
 
 export type Theme = 'dark' | 'light' | 'system';
 
+/** A tool that takes over the main content area (beside the activity bar). */
+export type MainTool = 'none' | 'codegen' | 'docs';
+
+/** The active Git panel sub-tab. Lifted to the store so the CI tab's pipeline
+ *  editor can render in the main area while its nav stays in the side panel. */
+export type GitTab = 'changes' | 'log' | 'branches' | 'ci';
+
 export interface UiSliceState {
-  showGeneratorPanel: boolean
+  /** Full-screen tool filling the main area, or 'none' for the normal editor. */
+  mainTool: MainTool
+  /** Active Git panel sub-tab. */
+  gitTab: GitTab
+  /** CI pipeline file content, shared so the CI config renders in the Git side
+   *  panel while the pipeline editor fills the main area. `ciEdited` is true once
+   *  the user has hand-edited it (so regeneration never silently overwrites). */
+  ciPreview: string
+  ciEdited: boolean
+  /** Bumped by the main-area "Regenerate" button; the CI config (side panel)
+   *  watches it and rebuilds the pipeline from the current settings. */
+  ciRegenNonce: number
   theme: Theme
   zoom: number
   sidebarTab: 'collections' | 'history' | 'mocks' | 'contracts' | 'git' | 'flows' | 'perf'
@@ -61,7 +79,14 @@ export interface UiSliceState {
 }
 
 export interface UiSliceActions {
-  setShowGeneratorPanel: (v: boolean) => void
+  setMainTool: (v: MainTool) => void
+  setGitTab: (v: GitTab) => void
+  /** A hand edit (marks the pipeline as edited). */
+  setCiPreview: (v: string) => void
+  /** A (re)generated pipeline (clears the edited flag). */
+  setCiGenerated: (v: string) => void
+  /** Request a regenerate from the current CI settings. */
+  requestCiRegen: () => void
   setTheme: (t: Theme) => void
   setZoom: (z: number) => void
   setSidebarTab: (tab: UiSliceState['sidebarTab']) => void
@@ -98,7 +123,11 @@ export const createUiSlice: StateCreator<
   [],
   UiSlice
 > = (set, get) => ({
-  showGeneratorPanel: false,
+  mainTool: 'none',
+  gitTab: 'changes',
+  ciPreview: '',
+  ciEdited: false,
+  ciRegenNonce: 0,
   theme: (localStorage.getItem(STORAGE_KEYS.theme) as Theme) ?? 'dark',
   zoom: Number(localStorage.getItem(STORAGE_KEYS.zoom) ?? '1.1'),
   sidebarTab: 'collections' as UiSliceState['sidebarTab'],
@@ -118,7 +147,11 @@ export const createUiSlice: StateCreator<
   coverageOpen: false,
   compareOpen: false,
 
-  setShowGeneratorPanel: v => set(s => { s.showGeneratorPanel = v; }),
+  setMainTool: v => set(s => { s.mainTool = v; }),
+  setGitTab: v => set(s => { s.gitTab = v; }),
+  setCiPreview: v => set(s => { s.ciPreview = v; s.ciEdited = true; }),
+  setCiGenerated: v => set(s => { s.ciPreview = v; s.ciEdited = false; }),
+  requestCiRegen: () => set(s => { s.ciRegenNonce += 1; }),
 
   // Theme & zoom: persisted in workspace.settings when open, else localStorage.
   setTheme: (t) => set(s => {

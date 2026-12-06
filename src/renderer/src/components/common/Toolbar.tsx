@@ -6,7 +6,6 @@ import { useStore, colRelPath } from '../../store';
 import type { Collection, Flow } from '../../../../shared/types';
 import { EnvironmentBar } from '../EnvironmentBar/EnvironmentBar';
 import { WorkspaceSettingsModal } from './WorkspaceSettingsModal';
-import { DocsGeneratorModal } from './DocsGeneratorModal';
 import { ImportModal } from './ImportModal';
 import { useWorkspaceLoader } from '../../hooks/useWorkspaceLoader';
 import { GearIcon, KeyIcon } from './icons';
@@ -54,7 +53,7 @@ const { electron } = window;
 
 // Toolbar
 
-export function Toolbar({ onOpenDocs: _onOpenDocs }: { readonly onOpenDocs?: () => void }) {
+export function Toolbar() {
   const t = useT();
   const { applyWorkspace } = useWorkspaceLoader();
   const workspace = useStore(s => s.workspace);
@@ -62,8 +61,8 @@ export function Toolbar({ onOpenDocs: _onOpenDocs }: { readonly onOpenDocs?: () 
   const collections = useStore(s => s.collections);
   const environments = useStore(s => s.environments);
   const markCollectionClean = useStore(s => s.markCollectionClean);
-  const showGeneratorPanel = useStore(s => s.showGeneratorPanel);
-  const setShowGeneratorPanel = useStore(s => s.setShowGeneratorPanel);
+  const mainTool = useStore(s => s.mainTool);
+  const setMainTool = useStore(s => s.setMainTool);
   const loadCollection = useStore(s => s.loadCollection);
   const setActiveCollection = useStore(s => s.setActiveCollection);
   const workspaceSettingsOpen = useStore(s => s.workspaceSettingsOpen);
@@ -75,7 +74,6 @@ export function Toolbar({ onOpenDocs: _onOpenDocs }: { readonly onOpenDocs?: () 
   const vaultConfigured = Boolean(vault?.address?.trim());
 
   const [saving, setSaving]       = useState(false);
-  const [docsOpen, setDocsOpen]   = useState(false);
   const [importOpen, setImportOpen] = useState(false);
   // The button stays green for as long as the token is valid: `expiresAt` is the
   // wall-clock time the Vault lease ends (undefined when Vault reports no lease).
@@ -186,9 +184,6 @@ export function Toolbar({ onOpenDocs: _onOpenDocs }: { readonly onOpenDocs?: () 
       {workspaceSettingsOpen && (
         <WorkspaceSettingsModal initialTab={workspaceSettingsTab} onClose={() => setWorkspaceSettingsOpen(false)} />
       )}
-      {docsOpen && (
-        <DocsGeneratorModal onClose={() => setDocsOpen(false)} />
-      )}
       {importOpen && (
         <ImportModal onImport={afterImport} onClose={() => setImportOpen(false)} />
       )}
@@ -268,7 +263,7 @@ export function Toolbar({ onOpenDocs: _onOpenDocs }: { readonly onOpenDocs?: () 
           </div>
 
           {/* Environment controls (inline) */}
-          <span className="text-surface-600 text-xs shrink-0">{t('ENV')}</span>
+          <span className="text-surface-600 text-xs shrink-0">{t('Env')}</span>
           <EnvironmentBar inline />
         </div>
 
@@ -280,7 +275,7 @@ export function Toolbar({ onOpenDocs: _onOpenDocs }: { readonly onOpenDocs?: () 
             <button
               onClick={openWs}
               disabled={wsBusy}
-              className="p-1.5 bg-surface-800 hover:bg-surface-700 rounded transition-colors disabled:opacity-50 disabled:cursor-not-allowed"
+              className="h-7 w-7 inline-flex items-center justify-center bg-surface-800 hover:bg-surface-700 rounded transition-colors disabled:opacity-50 disabled:cursor-not-allowed"
               aria-label={t('Open a different workspace')}
             >
               <OpenWsIcon />
@@ -290,7 +285,7 @@ export function Toolbar({ onOpenDocs: _onOpenDocs }: { readonly onOpenDocs?: () 
             <button
               onClick={newWs}
               disabled={wsBusy}
-              className="p-1.5 bg-surface-800 hover:bg-surface-700 rounded transition-colors disabled:opacity-50 disabled:cursor-not-allowed"
+              className="h-7 w-7 inline-flex items-center justify-center bg-surface-800 hover:bg-surface-700 rounded transition-colors disabled:opacity-50 disabled:cursor-not-allowed"
               aria-label={t('Create a new workspace')}
             >
               <NewWsIcon />
@@ -302,7 +297,7 @@ export function Toolbar({ onOpenDocs: _onOpenDocs }: { readonly onOpenDocs?: () 
                 await electron.closeWorkspace();
                 closeWorkspace();
               }}
-              className="p-1.5 bg-surface-800 hover:bg-surface-700 rounded transition-colors"
+              className="h-7 w-7 inline-flex items-center justify-center bg-surface-800 hover:bg-surface-700 rounded transition-colors"
               aria-label={t('Close current workspace')}
             >
               <CloseWsIcon />
@@ -314,7 +309,7 @@ export function Toolbar({ onOpenDocs: _onOpenDocs }: { readonly onOpenDocs?: () 
             <button
               onClick={saveAll}
               disabled={saving}
-              className={`relative p-1.5 rounded transition-colors ${
+              className={`relative h-7 w-7 inline-flex items-center justify-center rounded transition-colors ${
                 hasDirty
                   ? 'bg-blue-700 hover:bg-blue-600 text-white'
                   : 'bg-surface-800 hover:bg-surface-700 text-surface-500'
@@ -333,7 +328,7 @@ export function Toolbar({ onOpenDocs: _onOpenDocs }: { readonly onOpenDocs?: () 
           <Tooltip label={t('Import collection (Postman, OpenAPI, Insomnia, Bruno)')}>
             <button
               onClick={() => setImportOpen(true)}
-              className="p-1.5 bg-surface-800 hover:bg-surface-700 rounded transition-colors"
+              className="h-7 w-7 inline-flex items-center justify-center bg-surface-800 hover:bg-surface-700 rounded transition-colors"
               aria-label={t('Import collection (Postman, OpenAPI, Insomnia, Bruno)')}
             >
               <ImportIcon />
@@ -348,20 +343,22 @@ export function Toolbar({ onOpenDocs: _onOpenDocs }: { readonly onOpenDocs?: () 
             <span className="text-surface-600 text-xs">{t('Generate')}</span>
             <Tooltip label={t('Generate API documentation')}>
               <button
-                onClick={() => setDocsOpen(true)}
-                className="p-1.5 bg-surface-800 hover:bg-surface-700 rounded transition-colors"
+                onClick={() => setMainTool(mainTool === 'docs' ? 'none' : 'docs')}
+                className={`h-7 w-7 inline-flex items-center justify-center rounded transition-colors ${
+                  mainTool === 'docs' ? 'bg-blue-700 text-white' : 'bg-surface-800 hover:bg-surface-700'
+                }`}
                 aria-label={t('Generate API documentation')}
               >
                 <DocIcon />
               </button>
             </Tooltip>
-            <Tooltip label={t('Toggle code generator')}>
+            <Tooltip label={t('Generate code')}>
               <button
-                onClick={() => setShowGeneratorPanel(!showGeneratorPanel)}
-                className={`px-2 py-1 text-xs font-mono rounded transition-colors ${
-                  showGeneratorPanel ? 'bg-blue-700 text-white' : 'bg-surface-800 hover:bg-surface-700'
+                onClick={() => setMainTool(mainTool === 'codegen' ? 'none' : 'codegen')}
+                className={`h-7 px-2 inline-flex items-center justify-center text-xs font-mono rounded transition-colors ${
+                  mainTool === 'codegen' ? 'bg-blue-700 text-white' : 'bg-surface-800 hover:bg-surface-700'
                 }`}
-                aria-label={t('Toggle code generator')}
+                aria-label={t('Generate code')}
               >
                 &lt;/&gt;
               </button>
@@ -380,7 +377,7 @@ export function Toolbar({ onOpenDocs: _onOpenDocs }: { readonly onOpenDocs?: () 
                 <button
                   onClick={signInOidc}
                   disabled={oidc.status === 'busy'}
-                  className={`flex items-center gap-1 px-2 py-1 text-xs rounded transition-colors disabled:opacity-50 shrink-0 ${
+                  className={`h-7 flex items-center gap-1 px-2 text-xs rounded transition-colors disabled:opacity-50 shrink-0 ${
                     oidc.status === 'ok' ? 'bg-emerald-700 hover:bg-emerald-600 text-white!'
                     : oidc.status === 'err' ? 'bg-red-700 hover:bg-red-600 text-white!'
                     : 'bg-surface-800 hover:bg-surface-700'
@@ -401,7 +398,7 @@ export function Toolbar({ onOpenDocs: _onOpenDocs }: { readonly onOpenDocs?: () 
           <Tooltip label={t('Workspace settings')} align="right">
             <button
               onClick={() => setWorkspaceSettingsOpen(true)}
-              className="p-1.5 bg-surface-800 hover:bg-surface-700 rounded transition-colors"
+              className="h-7 w-7 inline-flex items-center justify-center bg-surface-800 hover:bg-surface-700 rounded transition-colors"
               aria-label={t('Workspace settings')}
             >
               <GearIcon className="w-4 h-4" />

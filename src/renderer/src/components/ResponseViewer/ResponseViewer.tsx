@@ -25,6 +25,8 @@ import { appendSnippetToScript } from '../RequestBuilder/scriptAppend';
 import { useToast } from '../common/Toast';
 import { ContextMenu } from '../common/ContextMenu';
 import { OverflowMenu } from '../common/OverflowMenu';
+import { Tooltip } from '../common/Tooltip';
+import { useOverflowTabs } from './useOverflowTabs';
 import { labelCls } from '../../lib/ui-classes';
 import { DotsHorizontalIcon } from '../common/icons';
 import { Modal } from '../common/Modal';
@@ -122,19 +124,10 @@ function HistoryTabRow({ entry, onLoad, onResend }: { readonly entry: HistoryEnt
 
 type RespTab = 'body' | 'headers' | 'tests' | 'console' | 'request' | 'history' | 'http' | 'error'
 
-// Progressive disclosure by PANEL width (container query on the toolbar), not
-// viewport. Primary tabs stay inline; the rest fold into "More" as it narrows.
-// The active tab is always forced inline so it never hides.
-const TAB_INLINE_VIS: Record<RespTab, string> = {
-  error: 'flex', request: 'flex', body: 'flex', headers: 'flex',
-  tests: 'hidden @min-[520px]:flex', console: 'hidden @min-[520px]:flex',
-  history: 'hidden @min-[720px]:flex', http: 'hidden @min-[720px]:flex',
-};
-const TAB_MENU_VIS: Record<RespTab, string> = {
-  error: 'hidden', request: 'hidden', body: 'hidden', headers: 'hidden',
-  tests: 'flex @min-[520px]:hidden', console: 'flex @min-[520px]:hidden',
-  history: 'flex @min-[720px]:hidden', http: 'flex @min-[720px]:hidden',
-};
+// Inline tab and "More" button styling, shared by the real row and the hidden
+// measurement row so their measured widths match exactly.
+const TAB_CLS = 'px-3 py-1 text-xs rounded transition-colors flex items-center gap-1';
+const MORE_CLS = 'px-2 py-1 text-xs rounded text-surface-400 hover:text-white hover:bg-surface-800 flex items-center gap-1';
 
 export function ResponseViewer() {
   const t = useT();
@@ -147,6 +140,8 @@ export function ResponseViewer() {
   const updateRequest = useStore(s => s.updateRequest);
   const setTabRequestTab = useStore(s => s.setTabRequestTab);
   const openContractDesigner = useStore(s => s.openContractDesigner);
+  const setSidebarTab = useStore(s => s.setSidebarTab);
+  const setMainTool = useStore(s => s.setMainTool);
   const setTabScriptTab = useStore(s => s.setTabScriptTab);
   const setTabJqExpr = useStore(s => s.setTabJqExpr);
   const isSending = activeTab?.isSending ?? false;
@@ -313,6 +308,10 @@ export function ResponseViewer() {
         body: response.body || undefined,
       },
     };
+    // The Designer now lives in the Contracts section's main area, so switch to
+    // it (otherwise seeding it would do nothing visible from here).
+    setMainTool('none');
+    setSidebarTab('contracts');
     openContractDesigner(seed);
   }
 
@@ -340,6 +339,39 @@ export function ResponseViewer() {
     && isSubscriptionQuery(currentRequest.body.graphql.query)
     ? currentRequest.body.graphql
     : null;
+
+  // Response tabs + measured overflow. Built BEFORE the early returns below so
+  // the overflow hook is called on every render (rules-of-hooks); the values are
+  // only read once a response exists.
+  const { contentType, isJson, isXml, supportsTree, showTable, bodyParseError, displayBody } =
+    bodyMeta ?? { contentType: '', isJson: false, isXml: false, supportsTree: false, showTable: false, bodyParseError: false, displayBody: response?.body ?? '' };
+  const passedCount = scriptResult?.testResults.filter(x => x.passed).length ?? 0;
+  const totalCount = scriptResult?.testResults.length ?? 0;
+  const consoleCount = scriptResult?.consoleOutput.length ?? 0;
+  const hasScriptError = !!(scriptResult?.preScriptError || scriptResult?.postScriptError);
+  const historyBadge = requestHistory.length > 0 ? requestHistory.length : undefined;
+  const tabList: { id: RespTab; label: string; badge?: number | string; error?: boolean }[] = response?.error
+    ? [
+        { id: 'error', label: t('Error'), error: true },
+        { id: 'request', label: t('Request') },
+        { id: 'history', label: t('History'), badge: historyBadge },
+      ]
+    : [
+        { id: 'request', label: t('Request') },
+        { id: 'body', label: t('Body'), badge: bodyParseError ? '!' : undefined, error: bodyParseError },
+        { id: 'headers', label: t('Headers') },
+        { id: 'tests', label: t('Tests'), badge: totalCount > 0 ? `${passedCount}/${totalCount}` : undefined },
+        { id: 'console', label: t('Console'), badge: hasScriptError ? '!' : consoleCount > 0 ? consoleCount : undefined, error: hasScriptError },
+        { id: 'history', label: t('History'), badge: historyBadge },
+        { id: 'http', label: t('HTTP'), badge: httpFindings.length > 0 ? (httpErrors > 0 ? '!' : httpFindings.length) : undefined, error: httpErrors > 0 },
+      ];
+  respTabIdsRef.current = tabList.map(x => x.id);
+  const tabIds = tabList.map(x => x.id);
+  const tabSignature = tabList.map(x => `${x.id}:${x.label}:${x.badge ?? ''}:${x.error ? 'e' : ''}`).join('|');
+  const { containerRef: tabBarRef, measureRef: tabMeasureRef, moreRef: tabMoreRef, visible: visibleTabIds, hidden: hiddenTabIds } =
+    useOverflowTabs<RespTab>(tabIds, tab, tabSignature);
+  const tabById = (id: RespTab) => tabList.find(x => x.id === id);
+
   if (currentRequest && gqlSub && requestId) {
     const body = currentRequest.body!;
     return (
@@ -378,33 +410,6 @@ export function ResponseViewer() {
     );
   }
 
-  // From the memoized body parse above (non-null past the early returns).
-  const { contentType, isJson, isXml, supportsTree, showTable, bodyParseError, displayBody } =
-    bodyMeta ?? { contentType: '', isJson: false, isXml: false, supportsTree: false, showTable: false, bodyParseError: false, displayBody: response.body };
-
-  const passedCount = scriptResult?.testResults.filter(t => t.passed).length ?? 0;
-  const totalCount = scriptResult?.testResults.length ?? 0;
-  const consoleCount = scriptResult?.consoleOutput.length ?? 0;
-  const hasScriptError = !!(scriptResult?.preScriptError || scriptResult?.postScriptError);
-
-  const historyBadge = requestHistory.length > 0 ? requestHistory.length : undefined;
-  const tabList: { id: RespTab; label: string; badge?: number | string; error?: boolean }[] = response.error
-    ? [
-        { id: 'error', label: t('Error'), error: true },
-        { id: 'request', label: t('Request') },
-        { id: 'history', label: t('History'), badge: historyBadge },
-      ]
-    : [
-        { id: 'request', label: t('Request') },
-        { id: 'body', label: t('Body'), badge: bodyParseError ? '!' : undefined, error: bodyParseError },
-        { id: 'headers', label: t('Headers') },
-        { id: 'tests', label: t('Tests'), badge: totalCount > 0 ? `${passedCount}/${totalCount}` : undefined },
-        { id: 'console', label: t('Console'), badge: hasScriptError ? '!' : consoleCount > 0 ? consoleCount : undefined, error: hasScriptError },
-        { id: 'history', label: t('History'), badge: historyBadge },
-        { id: 'http', label: t('HTTP'), badge: httpFindings.length > 0 ? (httpErrors > 0 ? '!' : httpFindings.length) : undefined, error: httpErrors > 0 },
-      ];
-  respTabIdsRef.current = tabList.map(x => x.id);
-
   // Shared by the normal History tab and the error view's History tab.
   const historyContent = requestHistory.length === 0 ? (
     <p className="text-xs text-surface-500 text-center p-8">
@@ -423,17 +428,23 @@ export function ResponseViewer() {
     </div>
   );
 
-  // One response tab, rendered inline or as a "More" menu row (container-query
-  // classes pick which); the active tab is always forced inline so it can't hide.
-  function renderTabButton(def: typeof tabList[number], variant: 'inline' | 'menu') {
-    const active = tab === def.id;
-    const badge = def.badge !== undefined ? (
+  // A tab's badge (test counter, header count, error marker). Shared by the real
+  // tab and the hidden measurement copy so widths match.
+  function tabBadge(def: typeof tabList[number]) {
+    if (def.badge === undefined) return null;
+    return (
       <span className={`text-[10px] px-1 rounded ${
         def.error ? 'bg-red-800 text-red-200'
         : def.id === 'tests' && passedCount < totalCount ? 'bg-red-800 text-red-200'
-        : 'bg-surface-700 text-white'
+        : 'bg-blue-600 text-white'
       }`}>{def.badge}</span>
-    ) : null;
+    );
+  }
+
+  // One response tab. `inline` = the real tablist button; `menu` = a "More" menu
+  // row; `measure` = an off-screen copy used only to measure the inline width.
+  function renderTabButton(def: typeof tabList[number], variant: 'inline' | 'menu' | 'measure') {
+    const active = tab === def.id;
     if (variant === 'menu') {
       return (
         <button
@@ -441,11 +452,19 @@ export function ResponseViewer() {
           role="menuitem"
           tabIndex={-1}
           onClick={() => setTab(def.id)}
-          className={`${active ? 'hidden' : TAB_MENU_VIS[def.id]} w-full items-center justify-between gap-3 px-3 py-1.5 text-xs ${active ? '' : 'text-surface-300 hover:bg-surface-800 hover:text-white'}`}
+          className="flex w-full items-center justify-between gap-3 px-3 py-1.5 text-xs text-surface-300 hover:bg-surface-800 hover:text-white"
         >
           <span>{def.label}</span>
-          {badge}
+          {tabBadge(def)}
         </button>
+      );
+    }
+    if (variant === 'measure') {
+      return (
+        <span key={def.id} data-tab-id={def.id} className={TAB_CLS}>
+          {def.label}
+          {tabBadge(def)}
+        </span>
       );
     }
     return (
@@ -456,10 +475,10 @@ export function ResponseViewer() {
         aria-selected={active}
         aria-controls={panelId}
         onClick={() => setTab(def.id)}
-        className={`${active ? 'flex' : TAB_INLINE_VIS[def.id]} px-3 py-1 text-xs rounded transition-colors items-center gap-1 ${active ? 'bg-surface-800 text-white' : 'text-surface-400 hover:text-white'}`}
+        className={`${TAB_CLS} ${active ? 'bg-surface-800 text-white' : 'text-surface-400 hover:text-white'}`}
       >
         {def.label}
-        {badge}
+        {tabBadge(def)}
       </button>
     );
   }
@@ -497,21 +516,41 @@ export function ResponseViewer() {
             <span className="text-xs text-[var(--text-muted)]">{(response.bodySize / 1024).toFixed(1)} KB</span>
           </div>
 
-          {/* The overflow menu is a SIBLING of the tablist: role="tablist" may
-              only contain role="tab" children (aria-required-children). */}
-          <div className="flex items-center gap-0 min-w-0 ml-1">
-            <div role="tablist" tabIndex={-1} aria-label={t('Response sections')} onKeyDown={onTablistKey} className="flex items-center gap-0 min-w-0">
-              {tabList.map(def => renderTabButton(def, 'inline'))}
-            </div>
-            <OverflowMenu
-              wrapperClassName="flex @min-[720px]:hidden"
-              buttonClassName="px-2 py-1 text-xs rounded text-surface-400 hover:text-white hover:bg-surface-800 flex items-center gap-1"
-              button={<>{t('More')} <span aria-hidden="true" className="text-[22px] leading-none">▾</span></>}
-              ariaLabel={t('More response sections')}
-              align="left"
+          {/* Fills the remaining row width; its measured width is the budget the
+              overflow hook splits between inline tabs and the "More" menu. The
+              metadata block to the left is shrink-0, so it never gives up space. */}
+          <div ref={tabBarRef} className="relative flex items-center gap-0 min-w-0 flex-1 ml-1">
+            {/* Hidden measurement row: every tab + a "More" replica, laid out at
+                natural width (clipped, zero-height, so it never adds scroll). */}
+            <div
+              ref={tabMeasureRef}
+              aria-hidden="true"
+              className="pointer-events-none absolute left-0 top-0 h-0 overflow-hidden"
+              style={{ visibility: 'hidden' }}
             >
-              {tabList.map(def => renderTabButton(def, 'menu'))}
-            </OverflowMenu>
+              <div className="flex items-center gap-0">
+                {tabList.map(def => renderTabButton(def, 'measure'))}
+                <span ref={tabMoreRef as React.RefObject<HTMLSpanElement>} className={MORE_CLS}>
+                  {t('More')} <span aria-hidden="true" className="text-[22px] leading-none">▾</span>
+                </span>
+              </div>
+            </div>
+
+            {/* The overflow menu is a SIBLING of the tablist: role="tablist" may
+                only contain role="tab" children (aria-required-children). */}
+            <div role="tablist" tabIndex={-1} aria-label={t('Response sections')} onKeyDown={onTablistKey} className="flex items-center gap-0 min-w-0">
+              {visibleTabIds.map(id => { const def = tabById(id); return def ? renderTabButton(def, 'inline') : null; })}
+            </div>
+            {hiddenTabIds.length > 0 && (
+              <OverflowMenu
+                buttonClassName={MORE_CLS}
+                button={<>{t('More')} <span aria-hidden="true" className="text-[22px] leading-none">▾</span></>}
+                ariaLabel={t('More response sections')}
+                align="left"
+              >
+                {hiddenTabIds.map(id => { const def = tabById(id); return def ? renderTabButton(def, 'menu') : null; })}
+              </OverflowMenu>
+            )}
           </div>
         </div>
 
@@ -587,53 +626,63 @@ export function ResponseViewer() {
               )}
 
               {/* Pin - always visible */}
-              <button
-                onClick={() => setPinned(response)}
-                aria-pressed={pinnedResponse === response}
-                title={t('Pin this response to compare against later responses')}
-                className={`px-2 py-0.5 text-[10px] rounded transition-colors shrink-0 ${pinnedResponse === response ? 'bg-blue-700 text-white' : 'bg-surface-800 hover:bg-surface-700'}`}
-              >
-                {t('Pin')}
-              </button>
+              <Tooltip label={t('Pin this response to compare against later responses')} align="right" className="inline-flex shrink-0">
+                <button
+                  onClick={() => setPinned(response)}
+                  aria-pressed={pinnedResponse === response}
+                  aria-label={t('Pin this response to compare against later responses')}
+                  className={`px-2 py-0.5 text-[10px] rounded transition-colors ${pinnedResponse === response ? 'bg-blue-700 text-white' : 'bg-surface-800 hover:bg-surface-700'}`}
+                >
+                  {t('Pin')}
+                </button>
+              </Tooltip>
 
               {/* Diff / Contract / Mock - inline while there's room, folding into
                   "…" only on a narrow panel. */}
               {pinnedResponse && (
-                <button
-                  onClick={() => setDiffMode(d => !d)}
-                  aria-pressed={diffMode}
-                  title={t('Toggle diff view against pinned response')}
-                  className={`hidden @min-[350px]:flex px-2 py-0.5 text-[10px] rounded transition-colors ${diffMode ? 'bg-amber-700 text-white' : 'bg-surface-800 hover:bg-surface-700'}`}
-                >
-                  {t('Diff')}
-                </button>
+                <Tooltip label={t('Toggle diff view against pinned response')} align="right" className="hidden @min-[640px]:inline-flex">
+                  <button
+                    onClick={() => setDiffMode(d => !d)}
+                    aria-pressed={diffMode}
+                    aria-label={t('Toggle diff view against pinned response')}
+                    className={`px-2 py-0.5 text-[10px] rounded transition-colors ${diffMode ? 'bg-amber-700 text-white' : 'bg-surface-800 hover:bg-surface-700'}`}
+                  >
+                    {t('Diff')}
+                  </button>
+                </Tooltip>
               )}
-              <button
-                onClick={saveAsSchema}
-                className="hidden @min-[350px]:flex px-2 py-0.5 text-[10px] bg-surface-800 hover:bg-surface-700 rounded transition-colors"
-                title={t('Save a JSON Schema from this response; it is checked automatically on every send')}
-              >
-                ↓ {t('Schema')}
-              </button>
-              <button
-                onClick={() => setShowMockModal(true)}
-                className="hidden @min-[350px]:flex px-2 py-0.5 text-[10px] bg-surface-800 hover:bg-surface-700 rounded transition-colors"
-                title={t('Save this response as a mock route')}
-              >
-                ↓ {t('Mock')}
-              </button>
-              <button
-                onClick={sendToDesigner}
-                className="hidden @min-[350px]:flex px-2 py-0.5 text-[10px] bg-surface-800 hover:bg-surface-700 rounded transition-colors"
-                title={t('Seed a design-first contract from this request and response, then open the Contract Designer')}
-              >
-                → {t('Designer')}
-              </button>
+              <Tooltip label={t('Save a JSON Schema from this response; it is checked automatically on every send')} align="right" className="hidden @min-[640px]:inline-flex">
+                <button
+                  onClick={saveAsSchema}
+                  aria-label={t('Save a JSON Schema from this response')}
+                  className="px-2 py-0.5 text-[10px] bg-surface-800 hover:bg-surface-700 rounded transition-colors"
+                >
+                  ↓ {t('Schema')}
+                </button>
+              </Tooltip>
+              <Tooltip label={t('Save this response as a mock route')} align="right" className="hidden @min-[640px]:inline-flex">
+                <button
+                  onClick={() => setShowMockModal(true)}
+                  aria-label={t('Save this response as a mock route')}
+                  className="px-2 py-0.5 text-[10px] bg-surface-800 hover:bg-surface-700 rounded transition-colors"
+                >
+                  ↓ {t('Mock')}
+                </button>
+              </Tooltip>
+              <Tooltip label={t('Create a contract from this request and response (opens the Contract Designer)')} align="right" className="hidden @min-[640px]:inline-flex">
+                <button
+                  onClick={sendToDesigner}
+                  aria-label={t('Create a contract from this request and response')}
+                  className="px-2 py-0.5 text-[10px] bg-surface-800 hover:bg-surface-700 rounded transition-colors"
+                >
+                  ↓ {t('Contract')}
+                </button>
+              </Tooltip>
 
               {/* "…" overflow - only appears below the width where the actions
                   stop fitting. */}
               <OverflowMenu
-                wrapperClassName="flex @min-[350px]:hidden"
+                wrapperClassName="flex @min-[640px]:hidden"
                 buttonClassName="px-1.5 py-1 text-[10px] rounded bg-surface-800 hover:bg-surface-700 text-surface-300 flex items-center"
                 button={<DotsHorizontalIcon />}
                 ariaLabel={t('More actions')}
@@ -643,7 +692,7 @@ export function ResponseViewer() {
                     role="menuitem"
                     tabIndex={-1}
                     onClick={() => setDiffMode(d => !d)}
-                    className="flex @min-[350px]:hidden w-full items-center gap-2 px-3 py-1.5 text-xs text-surface-300 hover:bg-surface-800 hover:text-white"
+                    className="flex @min-[640px]:hidden w-full items-center gap-2 px-3 py-1.5 text-xs text-surface-300 hover:bg-surface-800 hover:text-white"
                   >
                     {t('Diff')}
                   </button>
@@ -652,7 +701,7 @@ export function ResponseViewer() {
                   role="menuitem"
                   tabIndex={-1}
                   onClick={saveAsSchema}
-                  className="flex @min-[350px]:hidden w-full items-center gap-2 px-3 py-1.5 text-xs text-surface-300 hover:bg-surface-800 hover:text-white"
+                  className="flex @min-[640px]:hidden w-full items-center gap-2 px-3 py-1.5 text-xs text-surface-300 hover:bg-surface-800 hover:text-white"
                 >
                   ↓ {t('Schema')}
                 </button>
@@ -660,7 +709,7 @@ export function ResponseViewer() {
                   role="menuitem"
                   tabIndex={-1}
                   onClick={() => setShowMockModal(true)}
-                  className="flex @min-[350px]:hidden w-full items-center gap-2 px-3 py-1.5 text-xs text-surface-300 hover:bg-surface-800 hover:text-white"
+                  className="flex @min-[640px]:hidden w-full items-center gap-2 px-3 py-1.5 text-xs text-surface-300 hover:bg-surface-800 hover:text-white"
                 >
                   ↓ {t('Mock')}
                 </button>
@@ -668,9 +717,9 @@ export function ResponseViewer() {
                   role="menuitem"
                   tabIndex={-1}
                   onClick={sendToDesigner}
-                  className="flex @min-[350px]:hidden w-full items-center gap-2 px-3 py-1.5 text-xs text-surface-300 hover:bg-surface-800 hover:text-white"
+                  className="flex @min-[640px]:hidden w-full items-center gap-2 px-3 py-1.5 text-xs text-surface-300 hover:bg-surface-800 hover:text-white"
                 >
-                  → {t('Designer')}
+                  ↓ {t('Contract')}
                 </button>
               </OverflowMenu>
             </div>

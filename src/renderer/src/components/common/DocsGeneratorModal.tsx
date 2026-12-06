@@ -5,7 +5,6 @@ import React, { useState } from 'react';
 import { useStore } from '../../store';
 import CodeMirror from '@uiw/react-codemirror';
 import { oneDark } from '@codemirror/theme-one-dark';
-import { Modal } from './Modal';
 import { useT } from '../../i18n';
 import { btnSecondaryCls, btnPrimaryCls } from '../../lib/ui-classes';
 
@@ -15,7 +14,7 @@ interface Props {
   readonly onClose: () => void
 }
 
-export function DocsGeneratorModal({ onClose }: Props) {
+export function DocsGenerator({ onClose }: Props) {
   const t = useT();
   const collections = useStore(s => s.collections);
 
@@ -88,14 +87,9 @@ export function DocsGeneratorModal({ onClose }: Props) {
   }
 
   return (
-    <Modal
-      onClose={onClose}
-      closeOnBackdrop={false}
-      overlayClassName="z-50 flex items-center justify-center bg-black/60"
-      panelClassName="bg-surface-900 border border-surface-700 rounded-lg shadow-2xl w-[680px] max-h-[80vh] flex flex-col"
-    >
+    <div className="flex flex-col h-full min-h-0 bg-surface-950">
         {/* Header */}
-        <div data-modal-drag className="flex items-center justify-between px-4 py-3 border-b border-surface-800 flex-shrink-0 cursor-move select-none">
+        <div className="flex items-center justify-between px-4 py-3 border-b border-surface-800 flex-shrink-0">
           <span className="text-sm font-semibold text-white">{t('Generate API Documentation')}</span>
           <button
             onClick={onClose}
@@ -208,6 +202,6 @@ export function DocsGeneratorModal({ onClose }: Props) {
             {generating ? t('Generating…') : t('Generate & Save')}
           </button>
         </div>
-    </Modal>
+    </div>
   );
 }

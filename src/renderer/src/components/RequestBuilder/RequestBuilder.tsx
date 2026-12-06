@@ -772,7 +772,7 @@ export function RequestBuilder({ request }: Props) {
               className={`px-3 py-1.5 text-xs transition-colors border-b-2 -mb-px ${rtTab === 'docs' ? 'border-blue-500 text-white' : 'border-transparent text-surface-400 hover:text-white'}`}
             >
               {t('Docs')}
-              {request.description?.trim() ? <span className="ml-1 text-[10px] bg-surface-600 text-white rounded px-1 font-medium">1</span> : null}
+              {request.description?.trim() ? <span className="ml-1 text-[10px] bg-blue-600 text-white rounded px-1 font-medium">1</span> : null}
             </button>
           </div>
           <div className="flex-1 min-h-0 overflow-hidden">

@@ -683,6 +683,32 @@ export function PerformancePanel() {
             </div>
           </div>
 
+          {/* Per-worker breakdown (distributed runs): what each local worker /
+              remote agent generated, with its own throughput and latency. */}
+          {(result.shards ?? 1) > 1 && result.shardBreakdown && result.shardBreakdown.length > 0 && (
+            <div className="bg-surface-900 border border-surface-800 rounded p-3">
+              <div className="text-[10px] uppercase tracking-wider text-surface-500 mb-2">{t('Per worker (:n shards)', { n: result.shards! })}</div>
+              <div className="flex flex-col gap-1.5">
+                <div className="grid grid-cols-12 gap-2 text-[10px] uppercase tracking-wider text-surface-600">
+                  <span className="col-span-5">{t('Worker')}</span>
+                  <span className="col-span-2 text-right">{t('iters')}</span>
+                  <span className="col-span-2 text-right">{t('iter/s')}</span>
+                  <span className="col-span-2 text-right">{t('p95')}</span>
+                  <span className="col-span-1 text-right">{t('fail')}</span>
+                </div>
+                {result.shardBreakdown.map((s, i) => (
+                  <div key={i} className="grid grid-cols-12 gap-2 text-[11px] tabular-nums items-center">
+                    <span className="col-span-5 text-surface-200 truncate font-mono" title={s.label}>{s.label}</span>
+                    <span className="col-span-2 text-right text-surface-400">{s.iterations}</span>
+                    <span className="col-span-2 text-right text-surface-400">{s.iterationsPerSec.toFixed(1)}</span>
+                    <span className="col-span-2 text-right text-surface-200">{fmtMs(s.p95)}</span>
+                    <span className={`col-span-1 text-right ${s.iterationsFailed > 0 ? 'text-red-400' : 'text-surface-500'}`}>{s.iterationsFailed}</span>
+                  </div>
+                ))}
+              </div>
+            </div>
+          )}
+
           <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
             <div className="bg-surface-900 border border-surface-800 rounded p-3">
               <div className="text-[10px] uppercase tracking-wider text-surface-500 mb-2">{t('Request latency (all steps)')}</div>

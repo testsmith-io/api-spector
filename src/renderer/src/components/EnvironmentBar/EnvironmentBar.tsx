@@ -55,7 +55,7 @@ export function EnvironmentBar({ inline = false }: { readonly inline?: boolean }
         value={activeEnvironmentId ?? ''}
         onChange={e => handleEnvChange(e.target.value || null)}
         aria-label={t('Active environment')}
-        className="bg-surface-800 border border-surface-700 rounded px-2 py-0.5 text-xs focus:outline-none focus:border-blue-500 max-w-[140px]"
+        className="h-7 bg-surface-800 border border-surface-700 rounded px-2 text-xs focus:outline-none focus:border-blue-500 max-w-[140px]"
         style={{ color: 'var(--text-primary)' }}
       >
         <option value="">{t('No env')}</option>
@@ -77,7 +77,8 @@ export function EnvironmentBar({ inline = false }: { readonly inline?: boolean }
       <button
         data-tour="environment-bar"
         onClick={() => setShowEditor(true)}
-        className="text-blue-400 hover:text-blue-300 transition-colors text-xs"
+        aria-label={activeEnv ? t('Edit environments') : t('Manage environments')}
+        className="shrink-0 h-7 px-2 inline-flex items-center text-xs rounded border border-surface-700 bg-surface-800 text-surface-300 hover:text-white hover:border-blue-500 transition-colors"
       >
         {activeEnv ? t('Edit') : t('Manage')}
       </button>

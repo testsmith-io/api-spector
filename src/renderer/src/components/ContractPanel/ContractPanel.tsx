@@ -186,33 +186,76 @@ export function ContractPanel() {
           ✎ {t('Design a contract (no endpoint needed)')}
         </button>
 
-        {/* Mode tabs */}
-        <div className="flex gap-1 bg-surface-800 rounded-lg p-0.5">
+        {/* Mode selector: self-explanatory cards, each showing who checks whom. */}
+        <div className="flex flex-col gap-1.5" role="radiogroup" aria-label={t('Contract test mode')}>
           {([
-            ['consumer', 'Consumer'],
-            ['provider', 'Provider'],
-            ['bidirectional', 'Bi-dir'],
-          ] as [PanelTab, string][]).map(([m, label]) => (
-            <button
-              key={m}
-              onClick={() => { setTab(m); setReport(null); }}
-              className={`flex-1 py-1 text-[10px] font-semibold rounded transition-colors ${
-                tab === m ? 'bg-blue-600 text-white' : 'text-surface-400 hover:text-surface-200'
-              }`}
-            >
-              {t(label)}
-            </button>
-          ))}
+            { id: 'consumer', title: t('Consumer'), flow: t('consumer → provider'), tag: t('live'), desc: t('Send your contracts to the real provider and validate each response.') },
+            { id: 'provider', title: t('Provider'), flow: t('requests vs OpenAPI'), tag: t('static'), desc: t("Check your requests against the provider's OpenAPI spec. No HTTP calls.") },
+            { id: 'bidirectional', title: t('Bidirectional'), flow: t('spec match, then live'), tag: t('both'), desc: t('Check consumer/provider spec compatibility, then verify live responses.') },
+          ] as { id: PanelTab; title: string; flow: string; tag: string; desc: string }[]).map(m => {
+            const active = tab === m.id;
+            return (
+              <button
+                key={m.id}
+                role="radio"
+                aria-checked={active}
+                onClick={() => { setTab(m.id); setReport(null); }}
+                className={`text-left rounded-lg border px-3 py-2 transition-colors ${
+                  active ? 'border-blue-500 bg-blue-900/20' : 'border-surface-700 hover:border-surface-600 hover:bg-surface-800/40'
+                }`}
+              >
+                <div className="flex items-center gap-2">
+                  <span className={`text-xs font-semibold ${active ? 'text-white' : 'text-surface-200'}`}>{m.title}</span>
+                  <span className="text-[9px] font-mono text-surface-400">{m.flow}</span>
+                  <span className={`ml-auto text-[9px] px-1.5 py-0.5 rounded whitespace-nowrap ${active ? 'bg-blue-600 text-white' : 'bg-surface-800 text-surface-400'}`}>{m.tag}</span>
+                </div>
+                <p className="mt-0.5 text-[10px] text-surface-500 leading-snug">{m.desc}</p>
+              </button>
+            );
+          })}
         </div>
 
-        {/* Mode description */}
-        <p className="text-[10px] text-surface-500 leading-relaxed">
-          {tab === 'consumer'
-            ? t('Sends your contracts to the real provider and validates each response. Set a base URL for host-less (design-first) contracts, and turn on provider-side verification to seed provider states.')
+        {/* Workflow: the steps for the selected mode, with what's done so far. */}
+        {(() => {
+          const defined = contractRequests.length + designInteractionCount;
+          const hasSpec = !!activeSnapshot || specUrl.trim() !== '';
+          const hasBaseUrl = providerBaseUrl.trim() !== '';
+          const steps = tab === 'consumer'
+            ? [
+                { label: t('Define contracts'), done: defined > 0, hint: defined > 0 ? t(':n defined', { n: defined }) : t('Add a request expectation or design a contract') },
+                { label: t('Point at the provider'), done: hasBaseUrl, hint: hasBaseUrl ? providerBaseUrl : t('Base URL (needed for design-first contracts)') },
+                { label: t('Run'), action: true, hint: t('Send and validate each response') },
+              ]
             : tab === 'provider'
-            ? t('Static analysis: validates that your requests conform to the provider\'s published OpenAPI spec (no HTTP calls).')
-            : t('Checks static schema compatibility between consumer contracts and provider spec, then verifies live responses.')}
-        </p>
+            ? [
+                { label: t('Have requests to check'), done: allRequests.length > 0, hint: t(':n request|:n requests', { n: allRequests.length }) },
+                { label: t('Provide an OpenAPI spec'), done: hasSpec, hint: hasSpec ? t('spec ready') : t('Pin a spec or enter a URL below') },
+                { label: t('Run'), action: true, hint: t('Static check against the spec, no HTTP calls') },
+              ]
+            : [
+                { label: t('Define consumer contracts'), done: defined > 0, hint: defined > 0 ? t(':n defined', { n: defined }) : t('Add expectations or design a contract') },
+                { label: t('Provider spec + base URL'), done: hasSpec && hasBaseUrl, hint: hasSpec && hasBaseUrl ? t('ready') : t('Pin a spec and set the base URL') },
+                { label: t('Run'), action: true, hint: t('Spec compatibility, then live verify') },
+              ];
+          return (
+            <div className="rounded-lg border border-surface-800 bg-surface-900/40 p-2.5">
+              <div className="text-[9px] uppercase tracking-widest text-surface-500 font-semibold mb-1.5">{t('Workflow')}</div>
+              <ol className="flex flex-col gap-1.5">
+                {steps.map((s, i) => (
+                  <li key={i} className="flex items-start gap-2 text-[11px]">
+                    <span className={`mt-px w-4 h-4 shrink-0 rounded-full inline-flex items-center justify-center text-[9px] font-bold ${
+                      'action' in s && s.action ? 'bg-blue-600 text-white' : s.done ? 'bg-emerald-600 text-white' : 'bg-surface-700 text-surface-300'
+                    }`}>{'action' in s && s.action ? '▸' : s.done ? '✓' : i + 1}</span>
+                    <span className="min-w-0">
+                      <span className="text-surface-200">{s.label}</span>
+                      {s.hint && <span className="block text-surface-500 truncate" title={s.hint}>{s.hint}</span>}
+                    </span>
+                  </li>
+                ))}
+              </ol>
+            </div>
+          );
+        })()}
 
         {/* Provider base URL + live verification (consumer) */}
         {tab === 'consumer' && (
