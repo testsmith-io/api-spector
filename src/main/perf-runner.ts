@@ -7,8 +7,9 @@
 //   arrival - open model: target(t) iterations/sec up to maxVus; arrivals over the cap dropped.
 // Aggregates latency, status codes, errors and a per-second series. One run at a time; stopPerfRun aborts.
 
-import type { PerfLatency, PerfPattern, PerfProgress, PerfResult, PerfStepStat } from '../shared/types';
+import type { PerfLatency, PerfPattern, PerfProgress, PerfResult, PerfStepStat, PerfShardDetail } from '../shared/types';
 import { targetAt, type DerivedLoad } from '../shared/perf-stages';
+import { histFromSamples } from '../shared/perf-histogram';
 
 export interface PerfStepSample { name: string; ok: boolean; status: number; ms: number; bytes: number; error?: string; /** Overrides the status-count key (e.g. a gRPC status name like "OK"). */ statusLabel?: string }
 export interface PerfIterationSample { ok: boolean; durationMs: number; steps: PerfStepSample[] }
@@ -42,12 +43,14 @@ const sleep = (ms: number) => new Promise<void>(r => setTimeout(r, ms));
 let active: { stop: () => void } | null = null;
 export function stopPerfRun(): void { active?.stop(); }
 
+export interface PerfRunOutput { result: PerfResult; detail: PerfShardDetail }
+
 export async function runPerfTest(
   schedule: PerfSchedule,
   iterate: PerfIterate,
   onProgress?: (p: PerfProgress) => void,
   progressMs = 500,
-): Promise<PerfResult> {
+): Promise<PerfRunOutput> {
   const totalMs = Math.max(100, schedule.totalSec * 1000);
   const maxVus = Math.max(1, schedule.maxVus || 100000);
 
@@ -202,7 +205,7 @@ export async function runPerfTest(
   const series = [...buckets.entries()].sort((a, b) => a[0] - b[0])
     .map(([second, b]) => ({ second, rps: b.count, p95: percentile([...b.lat].sort((x, y) => x - y), 95) }));
 
-  return {
+  const result: PerfResult = {
     mode: schedule.mode,
     pattern: schedule.pattern,
     executor: schedule.executor,
@@ -224,5 +227,33 @@ export async function runPerfTest(
     stopped: stoppedEarly,
     thresholds: [],
     passed: true,
+    shards: 1,
   };
+
+  // Mergeable shard detail: raw distributions (histograms) rather than the
+  // summarized percentiles above, so a coordinator can combine several shards.
+  const detail: PerfShardDetail = {
+    mode: schedule.mode,
+    pattern: schedule.pattern,
+    executor: schedule.executor,
+    iterations,
+    iterationsFailed,
+    durationMs,
+    bytes,
+    peakVus,
+    droppedArrivals: dropped,
+    stopped: stoppedEarly,
+    statusCounts,
+    errors,
+    iterHist: histFromSamples(iterLat),
+    reqHist: histFromSamples(reqLat),
+    steps: stepOrder.map(name => {
+      const e = stepMap.get(name)!;
+      return { name, count: e.count, failed: e.failed, statusCounts: e.status, hist: histFromSamples(e.lat) };
+    }),
+    series: [...buckets.entries()].sort((a, b) => a[0] - b[0])
+      .map(([second, b]) => ({ second, count: b.count, hist: histFromSamples(b.lat) })),
+  };
+
+  return { result, detail };
 }

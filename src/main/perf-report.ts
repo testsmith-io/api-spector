@@ -76,6 +76,18 @@ export function perfReportToHtml(result: PerfResult, meta: PerfReportMeta = {}):
   const errorsHtml = Object.keys(result.errors).length ? `
     <h2>Errors</h2><ul class="errs">${Object.entries(result.errors).sort((a, b) => b[1] - a[1]).map(([m, n]) => `<li><code>${esc(m)}</code> &times;${n}</li>`).join('')}</ul>` : '';
 
+  const distHtml = (result.shards ?? 1) > 1 ? `
+    <h2>Distribution</h2>
+    <p class="sub">Load generated across ${result.shards} shards.</p>
+    ${result.shardBreakdown?.length ? `<table><thead><tr><th>Shard</th><th class="num">Iterations</th><th class="num">Failed</th><th class="num">Share</th></tr></thead><tbody>
+    ${result.shardBreakdown.map(s => `<tr>
+      <td><code>${esc(s.label)}</code></td>
+      <td class="num">${s.iterations}</td>
+      <td class="num ${s.iterationsFailed > 0 ? 'red' : ''}">${s.iterationsFailed}</td>
+      <td class="num">${result.iterations > 0 ? pct((s.iterations / result.iterations) * 100) : '0%'}</td>
+    </tr>`).join('')}
+    </tbody></table>` : ''}` : '';
+
   return `<!doctype html>
 <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Performance report — ${esc(meta.planName ?? 'API Spector')}</title>
@@ -124,6 +136,7 @@ export function perfReportToHtml(result: PerfResult, meta: PerfReportMeta = {}):
   </div>
 
   ${thresholdsHtml}
+  ${distHtml}
 
   <h2>Over time (per second)</h2>
   <div class="chart">${seriesSvg(result.series)}</div>

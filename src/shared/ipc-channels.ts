@@ -146,6 +146,7 @@ export const IPC = {
     runningIds:   'mock:runningIds',
     updateRoutes: 'mock:updateRoutes',
     updateProxy:  'mock:updateProxy',
+    updateTls:    'mock:updateTls',
     resetScenarios: 'mock:resetScenarios',
     /** Event: a mock server route was hit. */
     hit:          'mock:hit',
@@ -213,6 +214,7 @@ export const IPC = {
   perf: {
     /** Run a load test for a request; resolves with the aggregate result. */
     run:      'perf:run',
+    checkAgents: 'perf:checkAgents',
     /** Abort the active run early. */
     stop:     'perf:stop',
     /** Export a finished run as a self-contained HTML report (save dialog). */

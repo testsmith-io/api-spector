@@ -14,6 +14,7 @@ export {
   stopAll,
   updateMockRoutes,
   setMockProxy,
+  setMockTls,
   resetScenarios,
   scenarioStateOf,
   setHitCallback,

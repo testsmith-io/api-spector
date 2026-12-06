@@ -479,6 +479,30 @@ describe('mock server passthrough proxy', () => {
     await startMock(mock);
     expect((await hit(port, '/anything')).status).toBe(502);
   });
+
+  it('forwards normally when TLS settings are present (plain upstream, verify off)', async () => {
+    const upstream = await startUpstream();
+    const port = nextPort();
+    const mock = makeMock(port, []);
+    mock.proxyBaseUrl = upstream;
+    mock.tls = { rejectUnauthorized: false };
+    cleanup.push(mock.id);
+    await startMock(mock);
+    expect((await hit(port, '/anything')).status).toBe(201);   // TLS config does not break a plain forward
+  });
+
+  it('surfaces an unreadable client certificate as a 502 (proves the cert reaches the forward)', async () => {
+    const upstream = await startUpstream();
+    const port = nextPort();
+    const mock = makeMock(port, []);
+    mock.proxyBaseUrl = upstream;
+    mock.tls = { clientCertPath: '/no/such/client.crt' };
+    cleanup.push(mock.id);
+    await startMock(mock);
+    const r = await hit(port, '/anything');
+    expect(r.status).toBe(502);
+    expect(r.text).toMatch(/not readable/i);
+  });
 });
 
 // Protocol-level faults
@@ -550,5 +574,167 @@ describe('mock server scenarios', () => {
     await startMock(mock);
     expect((await hit(port, '/plain')).text).toBe('always');
     expect((await hit(port, '/plain')).text).toBe('always');
+  });
+});
+
+// Stub priorities
+
+describe('mock server: priorities', () => {
+  it('a lower priority number wins over array order', async () => {
+    const port = nextPort();
+    const mock = makeMock(port, [
+      makeRoute({ id: 'first',  path: '/p', body: 'first' }),                 // unset priority
+      makeRoute({ id: 'winner', path: '/p', body: 'winner', priority: 1 }),   // highest
+    ]);
+    cleanup.push(mock.id);
+    await startMock(mock);
+    expect((await hit(port, '/p')).text).toBe('winner');
+  });
+
+  it('lowest number wins among several priorities', async () => {
+    const port = nextPort();
+    const mock = makeMock(port, [
+      makeRoute({ id: 'a', path: '/p', body: 'a', priority: 5 }),
+      makeRoute({ id: 'b', path: '/p', body: 'b', priority: 2 }),
+      makeRoute({ id: 'c', path: '/p', body: 'c', priority: 9 }),
+    ]);
+    cleanup.push(mock.id);
+    await startMock(mock);
+    expect((await hit(port, '/p')).text).toBe('b');
+  });
+
+  it('with no priorities set, first match still wins (backward compatible)', async () => {
+    const port = nextPort();
+    const mock = makeMock(port, [
+      makeRoute({ id: 'first',  path: '/p', body: 'first' }),
+      makeRoute({ id: 'second', path: '/p', body: 'second' }),
+    ]);
+    cleanup.push(mock.id);
+    await startMock(mock);
+    expect((await hit(port, '/p')).text).toBe('first');
+  });
+
+  it('an explicit priority beats the method-specific-over-ANY preference', async () => {
+    const port = nextPort();
+    const mock = makeMock(port, [
+      makeRoute({ id: 'specific', method: 'GET', path: '/p', body: 'specific' }),
+      makeRoute({ id: 'any',      method: 'ANY', path: '/p', body: 'any', priority: 1 }),
+    ]);
+    cleanup.push(mock.id);
+    await startMock(mock);
+    expect((await hit(port, '/p')).text).toBe('any');
+  });
+});
+
+// Match conditions (query, header, body)
+
+describe('mock server: match conditions', () => {
+  it('matches a required query parameter and falls through otherwise', async () => {
+    const port = nextPort();
+    const mock = makeMock(port, [
+      makeRoute({ id: 'admin', path: '/users', body: 'admins',
+        matchQuery: [{ key: 'role', op: 'equals', value: 'admin' }] }),
+      makeRoute({ id: 'all',   path: '/users', body: 'everyone' }),
+    ]);
+    cleanup.push(mock.id);
+    await startMock(mock);
+    expect((await hit(port, '/users?role=admin')).text).toBe('admins');
+    expect((await hit(port, '/users?role=guest')).text).toBe('everyone');
+    expect((await hit(port, '/users')).text).toBe('everyone');
+  });
+
+  it('matches on a request header (case-insensitive key)', async () => {
+    const port = nextPort();
+    const mock = makeMock(port, [
+      makeRoute({ id: 'v2', path: '/data', body: 'v2',
+        matchHeaders: [{ key: 'X-Api-Version', op: 'equals', value: '2' }] }),
+      makeRoute({ id: 'v1', path: '/data', body: 'v1' }),
+    ]);
+    cleanup.push(mock.id);
+    await startMock(mock);
+    const r2 = await fetch(`http://127.0.0.1:${port}/data`, { headers: { 'x-api-version': '2' } });
+    expect(await r2.text()).toBe('v2');
+    const r1 = await fetch(`http://127.0.0.1:${port}/data`, { headers: { 'x-api-version': '1' } });
+    expect(await r1.text()).toBe('v1');
+  });
+
+  it('present and absent header operators', async () => {
+    const port = nextPort();
+    const mock = makeMock(port, [
+      makeRoute({ id: 'authed', path: '/r', body: 'authed',
+        matchHeaders: [{ key: 'authorization', op: 'present' }] }),
+      makeRoute({ id: 'anon',   path: '/r', body: 'anon',
+        matchHeaders: [{ key: 'authorization', op: 'absent' }] }),
+    ]);
+    cleanup.push(mock.id);
+    await startMock(mock);
+    const authed = await fetch(`http://127.0.0.1:${port}/r`, { headers: { authorization: 'Bearer x' } });
+    expect(await authed.text()).toBe('authed');
+    const anon = await fetch(`http://127.0.0.1:${port}/r`);
+    expect(await anon.text()).toBe('anon');
+  });
+
+  it('matches a substring of the raw body', async () => {
+    const port = nextPort();
+    const mock = makeMock(port, [
+      makeRoute({ id: 'hit', method: 'POST', path: '/b', body: 'matched',
+        matchBody: [{ op: 'contains', value: 'needle' }] }),
+      makeRoute({ id: 'miss', method: 'POST', path: '/b', body: 'fallback' }),
+    ]);
+    cleanup.push(mock.id);
+    await startMock(mock);
+    expect((await hit(port, '/b', 'POST', 'a needle here')).text).toBe('matched');
+    expect((await hit(port, '/b', 'POST', 'nothing')).text).toBe('fallback');
+  });
+
+  it('matches a JSON body by jsonpath value', async () => {
+    const port = nextPort();
+    const mock = makeMock(port, [
+      makeRoute({ id: 'premium', method: 'POST', path: '/orders', body: 'premium',
+        matchBody: [{ op: 'jsonpath', path: 'plan', value: 'premium' }] }),
+      makeRoute({ id: 'basic',   method: 'POST', path: '/orders', body: 'basic' }),
+    ]);
+    cleanup.push(mock.id);
+    await startMock(mock);
+    expect((await hit(port, '/orders', 'POST', '{"plan":"premium"}')).text).toBe('premium');
+    expect((await hit(port, '/orders', 'POST', '{"plan":"free"}')).text).toBe('basic');
+  });
+
+  it('jsonpath without a value asserts presence', async () => {
+    const port = nextPort();
+    const mock = makeMock(port, [
+      makeRoute({ id: 'has', method: 'POST', path: '/c', body: 'has-token',
+        matchBody: [{ op: 'jsonpath', path: 'auth.token' }] }),
+      makeRoute({ id: 'no',  method: 'POST', path: '/c', body: 'no-token' }),
+    ]);
+    cleanup.push(mock.id);
+    await startMock(mock);
+    expect((await hit(port, '/c', 'POST', '{"auth":{"token":"abc"}}')).text).toBe('has-token');
+    expect((await hit(port, '/c', 'POST', '{"auth":{}}')).text).toBe('no-token');
+  });
+
+  it('a route with an unsatisfied condition 404s when nothing else matches', async () => {
+    const port = nextPort();
+    const mock = makeMock(port, [
+      makeRoute({ id: 'only', path: '/g', body: 'ok',
+        matchQuery: [{ key: 'token', op: 'present' }] }),
+    ]);
+    cleanup.push(mock.id);
+    await startMock(mock);
+    expect((await hit(port, '/g?token=1')).status).toBe(200);
+    expect((await hit(port, '/g')).status).toBe(404);
+  });
+
+  it('priority lets a conditional stub win regardless of array order', async () => {
+    const port = nextPort();
+    const mock = makeMock(port, [
+      makeRoute({ id: 'catchall', path: '/x', body: 'catchall' }),            // first, unset priority
+      makeRoute({ id: 'cond', path: '/x', body: 'cond', priority: 1,
+        matchQuery: [{ key: 'flag', op: 'equals', value: 'on' }] }),
+    ]);
+    cleanup.push(mock.id);
+    await startMock(mock);
+    expect((await hit(port, '/x?flag=on')).text).toBe('cond');       // condition met -> priority wins
+    expect((await hit(port, '/x?flag=off')).text).toBe('catchall');  // condition fails -> fallback
   });
 });

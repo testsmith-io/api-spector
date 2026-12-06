@@ -80,6 +80,30 @@ export function deriveLoad(plan: PerfPlan): DerivedLoad {
   return { executor, stages, maxVus, totalSec, maxIterations };
 }
 
+/** Shard `index` of `count`'s whole-number share of `total`, distributing the
+ *  remainder to the lowest indexes so the shares sum back to `total` exactly
+ *  (e.g. 10 over 3 -> 4,3,3). */
+export function splitInt(total: number, index: number, count: number): number {
+  if (count <= 1) return total;
+  const t = Math.max(0, Math.floor(total));
+  const base = Math.floor(t / count);
+  const rem = t % count;
+  return base + (index < rem ? 1 : 0);
+}
+
+/** A derived load scaled to one shard: every stage target, the VU cap, and the
+ *  iteration cap are split `index`/`count`, so the shards together reproduce the
+ *  plan's total load. Durations and ramps are unchanged. */
+export function shardLoad(load: DerivedLoad, index: number, count: number): DerivedLoad {
+  if (count <= 1) return load;
+  return {
+    ...load,
+    stages: load.stages.map(st => ({ ...st, target: splitInt(st.target, index, count) })),
+    maxVus: load.maxVus ? splitInt(load.maxVus, index, count) : load.maxVus,
+    maxIterations: load.maxIterations ? splitInt(load.maxIterations, index, count) : load.maxIterations,
+  };
+}
+
 /** Scheduled target (VUs or iterations/sec) at elapsed time tSec. A ramp stage
  *  interpolates linearly from the previous target; a hold stage stays flat. */
 export function targetAt(load: DerivedLoad, tSec: number): number {

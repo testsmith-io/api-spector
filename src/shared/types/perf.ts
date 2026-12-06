@@ -54,6 +54,25 @@ export interface PerfThresholdResult extends PerfThreshold {
  *  0/0 disables it. */
 export interface PerfThinkTime { minSec: number; maxSec: number }
 
+/** A remote load-generation agent (api-spector perf-agent) the coordinator can
+ *  hand a shard to. `token` is a bearer secret; `weight` reserved for uneven
+ *  splits (currently every shard is equal). */
+export interface PerfNode { url: string; token?: string; weight?: number }
+
+/** Result of pinging a remote agent's /health before a run. */
+export interface PerfAgentHealth { url: string; ok: boolean; busy?: boolean; error?: string }
+
+/** Optional distributed execution. When `enabled`, the load is split into equal
+ *  shards across `localWorkers` worker processes on this machine plus each remote
+ *  agent in `remoteNodes`, then the shard results are merged into one. Absent or
+ *  disabled = a single worker (the default, unchanged). */
+export interface PerfDistribution {
+  enabled: boolean
+  /** Worker processes on this machine (0 or 1 = no local sharding). */
+  localWorkers: number
+  remoteNodes: PerfNode[]
+}
+
 /** A saved performance test plan. Stored inline in the workspace (.spector), so
  *  plans travel with the project and are git-diffable, like design contracts. */
 export interface PerfPlan {
@@ -72,6 +91,8 @@ export interface PerfPlan {
   thresholds: PerfThreshold[]
   /** Pause each user takes between iterations. */
   thinkTime: PerfThinkTime
+  /** Optional distributed execution across local workers and/or remote agents. */
+  distribution?: PerfDistribution
 }
 
 export interface PerfLatency {
@@ -137,4 +158,65 @@ export interface PerfResult {
   thresholds: PerfThresholdResult[]
   /** Overall pass: every threshold met (true when none were set). */
   passed: boolean
+  /** How many shards produced this result (1 = not distributed). */
+  shards?: number
+  /** Per-shard contribution of a distributed run (one entry per local worker and
+   *  remote agent). Absent for a single-node run. */
+  shardBreakdown?: PerfShardSummary[]
+}
+
+/** One shard's share of a distributed run, for the report and results view. */
+export interface PerfShardSummary {
+  /** e.g. "local #1" or the agent URL. */
+  label: string
+  iterations: number
+  iterationsFailed: number
+}
+
+/** A latency distribution as integer-millisecond buckets, so several shards'
+ *  latencies merge exactly (add bucket counts) and percentiles stay accurate to
+ *  1ms. `buckets` maps a rounded-ms value (as a string key) to its count. */
+export interface PerfHist {
+  buckets: Record<string, number>
+  min: number
+  max: number
+  sum: number
+  count: number
+}
+
+export interface PerfStepDetail {
+  name: string
+  count: number
+  failed: number
+  statusCounts: Record<string, number>
+  hist: PerfHist
+}
+
+export interface PerfSeriesDetail {
+  second: number
+  count: number
+  hist: PerfHist
+}
+
+/** One shard's mergeable contribution. The coordinator sums the counters, merges
+ *  the histograms, and finalizes a single PerfResult. Carries raw distributions
+ *  (histograms) rather than summarized percentiles, which cannot be re-merged. */
+export interface PerfShardDetail {
+  mode: 'request' | 'sequence' | 'flow'
+  pattern: PerfPattern
+  executor: PerfExecutor
+  iterations: number
+  iterationsFailed: number
+  /** Shard wall-clock; the merge takes the longest shard. */
+  durationMs: number
+  bytes: number
+  peakVus: number
+  droppedArrivals: number
+  stopped: boolean
+  statusCounts: Record<string, number>
+  errors: Record<string, number>
+  iterHist: PerfHist
+  reqHist: PerfHist
+  steps: PerfStepDetail[]
+  series: PerfSeriesDetail[]
 }

@@ -10,7 +10,7 @@ import { resolveEnvironmentById } from '../../hooks/useActiveEnvironment';
 import { useT } from '../../i18n';
 import { deriveLoad, targetAt, THRESHOLD_METRIC_LABELS, THRESHOLD_OP_LABELS } from '../../../../shared/perf-stages';
 import { buildRunPlan } from '../../../../shared/request-collection';
-import type { ApiRequest, Folder, PerfPattern, PerfPlan, PerfProgress, PerfResult, PerfStage, PerfTarget, PerfThreshold, PerfThresholdMetric, PerfThresholdOp, Workspace } from '../../../../shared/types';
+import type { ApiRequest, Folder, PerfAgentHealth, PerfNode, PerfPattern, PerfPlan, PerfProgress, PerfResult, PerfStage, PerfTarget, PerfThreshold, PerfThresholdMetric, PerfThresholdOp, Workspace } from '../../../../shared/types';
 
 type SeqTarget = Extract<PerfTarget, { kind: 'sequence' }>;
 
@@ -196,12 +196,14 @@ export function PerformancePanel() {
   const [result, setResult] = useState<PerfResult | null>(null);
   const [error, setError] = useState('');
   const [exporting, setExporting] = useState(false);
+  const [agentHealth, setAgentHealth] = useState<PerfAgentHealth[] | null>(null);
+  const [checkingAgents, setCheckingAgents] = useState(false);
   const saveTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
 
   const plans = useMemo(() => workspace?.perfPlans ?? [], [workspace]);
   const plan = useMemo(() => plans.find(p => p.id === activeId) ?? null, [plans, activeId]);
 
-  useEffect(() => { setResult(null); setProgress(null); setSamples([]); setError(''); }, [activeId]);
+  useEffect(() => { setResult(null); setProgress(null); setSamples([]); setError(''); setAgentHealth(null); }, [activeId]);
   useEffect(() => {
     electron.onPerfProgress((p: PerfProgress) => { setProgress(p); setSamples(s => [...s, p].slice(-240)); });
     return () => electron.offPerfEvents();
@@ -265,8 +267,28 @@ export function PerformancePanel() {
     }, 500);
   }
 
+  async function testAgents(): Promise<PerfAgentHealth[]> {
+    const nodes = (plan?.distribution?.remoteNodes ?? []).filter(n => n.url?.trim());
+    setCheckingAgents(true);
+    try {
+      const health = await electron.perfCheckAgents(nodes);
+      setAgentHealth(health);
+      return health;
+    } finally {
+      setCheckingAgents(false);
+    }
+  }
+
   async function run() {
     if (!plan || !hasTarget || running) return;
+    // Preflight: a distributed run needs every remote agent reachable, else the
+    // shards it owns are lost and the results are skewed. Block and say which.
+    const nodes = plan.distribution?.enabled ? (plan.distribution.remoteNodes ?? []).filter(n => n.url?.trim()) : [];
+    if (nodes.length) {
+      const health = await testAgents();
+      const down = health.filter(h => !h.ok);
+      if (down.length) { setError(t('Unreachable agent(s): :list', { list: down.map(h => `${h.url} (${h.error ?? 'error'})`).join(', ') })); return; }
+    }
     setRunning(true); setResult(null); setProgress(null); setSamples([]); setError('');
     try {
       const common = {
@@ -322,6 +344,9 @@ export function PerformancePanel() {
   const cnt = plan.count ?? { requests: 500, vus: 10, rampUpSec: 0, maxDurationSec: 60 };
   const think = plan.thinkTime ?? { minSec: 0, maxSec: 0 };
   const thresholds = plan.thresholds ?? [];
+  const dist = plan.distribution ?? { enabled: false, localWorkers: 2, remoteNodes: [] };
+  const totalShards = dist.enabled ? Math.max(0, Math.floor(dist.localWorkers || 0)) + dist.remoteNodes.length : 1;
+  const healthByUrl = new Map((agentHealth ?? []).map(h => [h.url.replace(/\/+$/, ''), h]));
   const errorRate = result && result.iterations > 0 ? (result.iterationsFailed / result.iterations) * 100 : 0;
   // Not a hook (it runs after the early return above), so compute it plainly.
   const total = deriveLoad(plan).totalSec;
@@ -511,6 +536,53 @@ export function PerformancePanel() {
             className="self-start text-[11px] text-amber-500 hover:text-amber-400 disabled:opacity-50">+ {t('Add threshold')}</button>
         </div>
 
+        {/* Distribution (optional): split the load across local workers and remote agents */}
+        <div className="flex flex-col gap-1.5">
+          <label className="flex items-center gap-2 cursor-pointer">
+            <input type="checkbox" checked={dist.enabled} disabled={running}
+              onChange={e => patch({ distribution: { ...dist, enabled: e.target.checked } })}
+              className="accent-amber-500" />
+            <span className="text-[10px] uppercase tracking-wider text-surface-500">{t('Distributed load')}</span>
+            {dist.enabled && <span className="text-[11px] text-amber-500/80">{t(':n shards total', { n: totalShards })}</span>}
+          </label>
+          {dist.enabled && (
+            <div className="flex flex-col gap-2 pl-5 border-l border-surface-800">
+              <span className="text-[11px] text-surface-500">{t('The load is divided equally across local workers and every remote agent, then the results are merged.')}</span>
+              <Num label={t('Local workers')} value={dist.localWorkers} max={64} disabled={running}
+                onChange={v => patch({ distribution: { ...dist, localWorkers: v } })} />
+              <div className="flex flex-col gap-1.5">
+                <span className="text-[11px] text-surface-500">{t('Remote agents (api-spector perf agent)')}</span>
+                {dist.remoteNodes.map((node, i) => {
+                  const h = healthByUrl.get(node.url.trim().replace(/\/+$/, ''));
+                  return (
+                  <div key={i} className="flex items-center gap-2">
+                    <input value={node.url} disabled={running} placeholder="http://host:8787"
+                      onChange={e => patch({ distribution: { ...dist, remoteNodes: dist.remoteNodes.map((x, j) => j === i ? { ...x, url: e.target.value } : x) } })}
+                      className="flex-1 bg-surface-800 border border-surface-700 rounded px-2 py-1 text-xs font-mono focus:outline-none focus:border-amber-500 disabled:opacity-50 placeholder-surface-700" />
+                    <input value={node.token ?? ''} disabled={running} placeholder={t('token')} type="password"
+                      onChange={e => patch({ distribution: { ...dist, remoteNodes: dist.remoteNodes.map((x, j) => j === i ? { ...x, token: e.target.value || undefined } : x) } })}
+                      className="w-32 bg-surface-800 border border-surface-700 rounded px-2 py-1 text-xs font-mono focus:outline-none focus:border-amber-500 disabled:opacity-50 placeholder-surface-700" />
+                    {h && (h.ok
+                      ? <span className="text-emerald-400 text-xs shrink-0" title={h.busy ? t('reachable, busy') : t('reachable')}>{h.busy ? '◐' : '✓'}</span>
+                      : <span className="text-red-400 text-xs shrink-0" title={h.error ?? t('unreachable')}>✗</span>)}
+                    <button disabled={running} onClick={() => patch({ distribution: { ...dist, remoteNodes: dist.remoteNodes.filter((_, j) => j !== i) } })} className="text-surface-600 hover:text-red-400 text-xs disabled:opacity-30">×</button>
+                  </div>
+                  );
+                })}
+                <div className="flex items-center gap-3">
+                  <button disabled={running}
+                    onClick={() => patch({ distribution: { ...dist, remoteNodes: [...dist.remoteNodes, { url: '' } as PerfNode] } })}
+                    className="text-[11px] text-amber-500 hover:text-amber-400 disabled:opacity-50">+ {t('Add agent')}</button>
+                  {dist.remoteNodes.some(n => n.url?.trim()) && (
+                    <button disabled={running || checkingAgents} onClick={() => { void testAgents(); }}
+                      className="text-[11px] text-surface-400 hover:text-white disabled:opacity-50">{checkingAgents ? t('Testing…') : t('Test agents')}</button>
+                  )}
+                </div>
+              </div>
+            </div>
+          )}
+        </div>
+
         <ProfilePreview plan={plan} />
 
         <div className="flex items-center gap-3">
@@ -553,6 +625,11 @@ export function PerformancePanel() {
               </span>
             )}
             {result.stopped && <span className="text-[11px] text-amber-400">{t('Run was stopped early.')}</span>}
+            {(result.shards ?? 1) > 1 && (
+              <span className="text-[11px] text-surface-400" title={result.shardBreakdown?.map(s => `${s.label}: ${s.iterations}`).join('\n')}>
+                {t(':n shards', { n: result.shards! })}
+              </span>
+            )}
             <button onClick={exportReport} disabled={exporting}
               className="ml-auto px-3 py-1 text-xs rounded border border-surface-700 text-surface-300 hover:text-white hover:border-amber-500 transition-colors disabled:opacity-50">
               {exporting ? t('Saving…') : t('Export HTML report')}

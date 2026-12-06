@@ -22,6 +22,7 @@ import type {
   MockServer,
   MockRoute,
   MockHit,
+  TlsSettings,
   WsMessage,
   SocketIoMessage,
   GraphQlWsMessage,
@@ -52,6 +53,8 @@ import type {
   PerfResult,
   PerfProgress,
   PerfPlan,
+  PerfNode,
+  PerfAgentHealth,
   SecretsSettings,
   SoapUiImportReport,
 } from '../shared/types';
@@ -343,6 +346,8 @@ const api = {
     ipcRenderer.invoke(IPC.mock.updateRoutes, id, routes),
   mockUpdateProxy: (id: string, baseUrl: string | null): Promise<void> =>
     ipcRenderer.invoke(IPC.mock.updateProxy, id, baseUrl),
+  mockUpdateTls: (id: string, tls: TlsSettings | null): Promise<void> =>
+    ipcRenderer.invoke(IPC.mock.updateTls, id, tls),
   mockResetScenarios: (id: string): Promise<void> =>
     ipcRenderer.invoke(IPC.mock.resetScenarios, id),
   onMockHit:    (cb: (hit: MockHit) => void): void => {
@@ -476,6 +481,7 @@ const api = {
     flow?: Flow; flows?: Flow[]; collections?: Collection[]; environment?: Environment | null; globals?: Record<string, string>
     proxy?: RunFlowPayload['proxy']; tls?: RunFlowPayload['tls']; secretsConfig?: SecretsSettings
   }): Promise<PerfResult> => ipcRenderer.invoke(IPC.perf.run, payload),
+  perfCheckAgents: (nodes: PerfNode[]): Promise<PerfAgentHealth[]> => ipcRenderer.invoke(IPC.perf.checkAgents, nodes),
   perfStop: (): Promise<void> => ipcRenderer.invoke(IPC.perf.stop),
   perfExportHtml: (result: PerfResult, meta: { planName?: string; target?: string }): Promise<boolean> =>
     ipcRenderer.invoke(IPC.perf.exportHtml, result, meta),

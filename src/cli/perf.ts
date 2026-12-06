@@ -36,6 +36,16 @@
  *                           metrics: iteration_p95 iteration_p99 req_p95 error_rate throughput
  *                           ops: lt lte gt gte (or < <= > >=)
  *
+ * Distributed load (optional):
+ *   --workers <n>           Split the load across n shards in this process
+ *   --node <url>            Remote perf-agent to offload a shard to (repeatable)
+ *   --token <secret>        Bearer token sent to every --node
+ *                           The load is divided equally across local workers and
+ *                           every remote node, then the results are merged.
+ *
+ * Run an agent (on a load-generator machine):
+ *   api-spector perf agent --port <n> --token <secret> [--host <addr>]
+ *
  * Exit code is non-zero when a threshold fails, or the run errors.
  */
 
@@ -51,9 +61,41 @@ import { loadGlobals, getGlobals } from '../main/globals-store';
 import { selectEnvironment } from '../shared/environments';
 import { normalizeFlow } from '../shared/flow-blocks';
 import { deriveLoad } from '../shared/perf-stages';
-import { runPerfPlan, type PerfRunPayload } from '../main/perf-run';
+import { mergeShardDetails, finalizeMergedResult, mergeProgress, shardBreakdown } from '../shared/perf-merge';
+import { runPerfPlan, runPerfShard, type PerfRunPayload } from '../main/perf-run';
+import { runRemoteShard } from '../main/perf-remote';
+import { startPerfAgent } from '../main/perf-agent-server';
 import { perfReportToHtml } from '../main/perf-report';
+import type { PerfNode, PerfProgress, PerfResult } from '../shared/types';
 import { C, color, parseArgs, loadWorkspace, loadCollections, loadEnvironments, loadFlows } from './cli-common';
+
+/** CLI distributed coordinator: run `localWorkers` shards in this process plus
+ *  one per remote agent, merge their progress, and merge the shard details into
+ *  one result. In-process local shards share a CPU (good for I/O-bound load);
+ *  use remote --node agents for multi-core / multi-machine scaling. */
+async function coordinateDistributed(
+  payload: PerfRunPayload,
+  localWorkers: number,
+  nodes: PerfNode[],
+  onProgress: (p: PerfProgress) => void,
+): Promise<PerfResult> {
+  type Shard = { kind: 'local' } | { kind: 'remote'; node: PerfNode };
+  const shards: Shard[] = [
+    ...Array.from({ length: localWorkers }, () => ({ kind: 'local' }) as Shard),
+    ...nodes.map(node => ({ kind: 'remote', node }) as Shard),
+  ];
+  const count = shards.length;
+  let localN = 0;
+  const labels = shards.map(s => s.kind === 'local' ? `local #${++localN}` : s.node.url);
+  const latest: (PerfProgress | undefined)[] = new Array(count).fill(undefined);
+  const details = await Promise.all(shards.map((shard, index) => {
+    const sp: PerfRunPayload = { ...payload, shard: { index, count } };
+    const onShard = (p: PerfProgress) => { latest[index] = p; onProgress(mergeProgress(latest)); };
+    return shard.kind === 'local' ? runPerfShard(sp, onShard) : runRemoteShard(shard.node, sp, onShard);
+  }));
+  const result = finalizeMergedResult(mergeShardDetails(details), payload.plan.thresholds ?? [], count);
+  return { ...result, shardBreakdown: shardBreakdown(details, labels) };
+}
 
 function parseDurationSec(s: string | undefined): number | undefined {
   if (s == null) return undefined;
@@ -119,10 +161,26 @@ async function main() {
   for (const a of argv) { if (a.startsWith('--')) break; positionals.push(a); }
   const sub = positionals[0];
   const name = positionals[1];
-  const args = parseArgs(argv, ['threshold']);
+  const args = parseArgs(argv, ['threshold', 'node']);
+
+  // Remote load-generation agent: no workspace needed, runs until interrupted.
+  if (sub === 'agent') {
+    const port = Number(args.port);
+    const token = args.token as string | undefined;
+    if (!port || !token) { console.error(color('Error: perf agent needs --port and --token', C.red)); process.exit(1); }
+    const handle = await startPerfAgent({ port, host: (args.host as string) || undefined, token }).catch(err => {
+      console.error(color(`Error: ${err instanceof Error ? err.message : String(err)}`, C.red)); process.exit(1);
+    });
+    console.log(color(`\n  API Spector perf agent listening on ${handle.url}`, C.bold, C.white));
+    console.log(color('  Waiting for shards. Press Ctrl+C to stop.\n', C.gray));
+    const shutdown = () => { void handle.close().then(() => process.exit(0)); };
+    process.on('SIGINT', shutdown);
+    process.on('SIGTERM', shutdown);
+    return;
+  }
 
   if (args.help || !sub || (sub !== 'run' && sub !== 'list')) {
-    console.log('\nUsage:\n  api-spector perf list --workspace <path>\n  api-spector perf run <plan> --workspace <path> [--vus N] [--duration 5m] [--rate N] [--threshold "iteration_p95 lt 500"] [--out report.html]\n');
+    console.log('\nUsage:\n  api-spector perf list --workspace <path>\n  api-spector perf run <plan> --workspace <path> [--vus N] [--duration 5m] [--workers N] [--node URL --token T] [--out report.html]\n  api-spector perf agent --port <n> --token <secret>\n');
     process.exit(args.help ? 0 : 1);
   }
 
@@ -199,15 +257,33 @@ async function main() {
   if (plan.thresholds.length) console.log(color(`  Thresholds:  ${plan.thresholds.map(t => `${t.metric} ${t.op} ${t.value}`).join(', ')}`, C.gray));
   console.log('');
 
+  // Optional distributed execution from flags.
+  const localWorkers = Math.max(0, Math.floor(Number(args.workers) || 0));
+  const nodeUrls = args.node ? (Array.isArray(args.node) ? args.node : [args.node as string]) : [];
+  const nodes: PerfNode[] = nodeUrls.filter(u => u?.trim()).map(url => ({ url, token: args.token as string | undefined }));
+  const distributed = localWorkers > 1 || nodes.length > 0;
+  if (distributed) {
+    // Remote agents can't reach the OS keychain; resolve env + secrets here.
+    payload.resolvedEnvVars = await buildEnvVars(env);
+    payload.secretsConfig = workspace.settings?.secrets;
+    const total = localWorkers + nodes.length;
+    console.log(color(`  Distribution: ${localWorkers} local worker(s) + ${nodes.length} remote node(s) = ${total} shard(s)`, C.gray));
+    console.log('');
+  }
+
   const quiet = Boolean(args.quiet);
   let lastPrint = 0;
-  const result = await runPerfPlan(payload, (p) => {
+  const onProgress = (p: PerfProgress) => {
     if (quiet) return;
     const now = Date.now();
     if (now - lastPrint < 1000) return;
     lastPrint = now;
     process.stdout.write(`\r  ${color('running', C.cyan)} ${Math.round(p.elapsedMs / 1000)}s  iters ${p.iterations}  active ${p.activeVus}  ${p.iterationsPerSec.toFixed(1)}/s  p95 ${fmtMs(p.p95)}  failed ${p.iterationsFailed}   `);
-  }).catch(err => { console.error('\n' + color(`Error: ${err instanceof Error ? err.message : String(err)}`, C.red)); process.exit(1); });
+  };
+  const result = await (distributed
+    ? coordinateDistributed(payload, localWorkers, nodes, onProgress)
+    : runPerfPlan(payload, onProgress)
+  ).catch(err => { console.error('\n' + color(`Error: ${err instanceof Error ? err.message : String(err)}`, C.red)); process.exit(1); });
 
   if (!quiet) process.stdout.write('\n\n');
 
