@@ -7,9 +7,12 @@
 //
 // Protocol (process.parentPort):
 //   in : { type: 'run', payload } | { type: 'stop' }
-//   out: { type: 'progress', p } | { type: 'result', result } | { type: 'error', message }
+//   out: { type: 'progress', p } | { type: 'result', result }
+//      | { type: 'detail', detail } | { type: 'error', message }
+// A payload carrying `shard` runs one slice of a distributed load and returns a
+// mergeable `detail`; otherwise it runs the whole plan and returns a `result`.
 
-import { runPerfPlan, type PerfRunPayload } from './perf-run';
+import { runPerfPlan, runPerfShard, type PerfRunPayload } from './perf-run';
 import { stopPerfRun } from './perf-runner';
 import { setSecretsConfig } from './secrets';
 
@@ -22,9 +25,16 @@ port.on('message', (e) => {
   if (msg.type !== 'run' || !msg.payload) return;
   void (async () => {
     try {
-      if (msg.payload!.secretsConfig) setSecretsConfig(msg.payload!.secretsConfig);
-      const result = await runPerfPlan(msg.payload!, (p) => port.postMessage({ type: 'progress', p }));
-      port.postMessage({ type: 'result', result });
+      const payload = msg.payload!;
+      if (payload.secretsConfig) setSecretsConfig(payload.secretsConfig);
+      const emit = (p: unknown) => port.postMessage({ type: 'progress', p });
+      if (payload.shard) {
+        const detail = await runPerfShard(payload, emit);
+        port.postMessage({ type: 'detail', detail });
+      } else {
+        const result = await runPerfPlan(payload, emit);
+        port.postMessage({ type: 'result', result });
+      }
     } catch (err) {
       port.postMessage({ type: 'error', message: err instanceof Error ? err.message : String(err) });
     }

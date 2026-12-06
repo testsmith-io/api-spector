@@ -5,9 +5,9 @@
 // flow) into a per-iteration iterate(), derive the load schedule, run it, and
 // evaluate thresholds. Used by both the desktop IPC handler and the `perf` CLI.
 
-import type { ApiRequest, Collection, Environment, Flow, Folder, PerfPlan, PerfProgress, PerfResult, SecretsSettings } from '../shared/types';
-import { runPerfTest, type PerfIterate, type PerfSchedule, type PerfStepSample } from './perf-runner';
-import { deriveLoad, evaluateThresholds } from '../shared/perf-stages';
+import type { ApiRequest, Collection, Environment, Flow, Folder, PerfPlan, PerfProgress, PerfResult, PerfShardDetail, SecretsSettings } from '../shared/types';
+import { runPerfTest, type PerfIterate, type PerfRunOutput, type PerfSchedule, type PerfStepSample } from './perf-runner';
+import { deriveLoad, evaluateThresholds, shardLoad } from '../shared/perf-stages';
 import { performHttpExchange, buildDispatcher, applyRequestDefaults, executeRunnerRequest, type ProxyConfig, type TlsConfig } from './request-exec';
 import { interpolate, buildUrl, mergeVars, buildDynamicVars, buildEnvVars } from './interpolation';
 import { createGrpcInvoker, type GrpcInvoker } from './grpc-invoke';
@@ -39,6 +39,10 @@ export interface PerfRunPayload {
   /** External secret-manager config, so a worker can resolve inline {{vault:…}}
    *  references without the main process. */
   secretsConfig?: SecretsSettings
+  /** Distributed execution: run only this shard's slice of the load. The derived
+   *  schedule's targets/caps are split `index`/`count`; the coordinator merges
+   *  the shard results. Absent = the whole load (single node). */
+  shard?: { index: number; count: number }
 }
 
 /** Folder ids from the collection root down to the folder owning `reqId` (root
@@ -102,9 +106,11 @@ async function buildFlowDeps(payload: PerfRunPayload): Promise<{ deps: FlowEngin
   return { deps, flow, envVars, globals };
 }
 
-export async function runPerfPlan(payload: PerfRunPayload, onProgress?: (p: PerfProgress) => void): Promise<PerfResult> {
+async function executePlan(payload: PerfRunPayload, onProgress?: (p: PerfProgress) => void): Promise<PerfRunOutput> {
   const plan = payload.plan;
-  const load = deriveLoad(plan);
+  const load = payload.shard && payload.shard.count > 1
+    ? shardLoad(deriveLoad(plan), payload.shard.index, payload.shard.count)
+    : deriveLoad(plan);
   const schedule: PerfSchedule = {
     ...load,
     mode: plan.target.kind,
@@ -274,12 +280,25 @@ export async function runPerfPlan(payload: PerfRunPayload, onProgress?: (p: Perf
     };
   }
 
-  let res;
   try {
-    res = await runPerfTest(schedule, iterate, onProgress);
+    return await runPerfTest(schedule, iterate, onProgress);
   } finally {
     grpcInvoker?.close();
   }
-  const thresholds = evaluateThresholds(res, plan.thresholds ?? []);
-  return { ...res, thresholds, passed: thresholds.length ? thresholds.every(t => t.passed) : true };
+}
+
+/** Run a whole plan on one node and return the finished PerfResult (thresholds
+ *  evaluated). Used by the single-worker IPC path and the CLI. */
+export async function runPerfPlan(payload: PerfRunPayload, onProgress?: (p: PerfProgress) => void): Promise<PerfResult> {
+  const { result } = await executePlan(payload, onProgress);
+  const thresholds = evaluateThresholds(result, payload.plan.thresholds ?? []);
+  return { ...result, thresholds, passed: thresholds.length ? thresholds.every(t => t.passed) : true };
+}
+
+/** Run one shard of a plan and return its mergeable detail (no thresholds; the
+ *  coordinator evaluates them on the merged result). Used by local workers and
+ *  the remote perf-agent. */
+export async function runPerfShard(payload: PerfRunPayload, onProgress?: (p: PerfProgress) => void): Promise<PerfShardDetail> {
+  const { detail } = await executePlan(payload, onProgress);
+  return detail;
 }

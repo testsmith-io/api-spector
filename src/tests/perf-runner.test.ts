@@ -20,7 +20,7 @@ function okIterate(stepMs = 5, status = 200): PerfIterate {
 describe('runPerfTest scheduler', () => {
   it('closed model (vus) holds users and aggregates per step', async () => {
     const schedule: PerfSchedule = { executor: 'vus', stages: [{ durationSec: 1, target: 5, ramp: false }], maxVus: 0, totalSec: 1, mode: 'request', pattern: 'basic' };
-    const res = await runPerfTest(schedule, okIterate(5, 200));
+    const { result: res } = await runPerfTest(schedule, okIterate(5, 200));
     expect(res.iterations).toBeGreaterThan(0);
     expect(res.iterationsFailed).toBe(0);
     expect(res.steps).toHaveLength(1);
@@ -31,13 +31,13 @@ describe('runPerfTest scheduler', () => {
 
   it('a run that finishes normally is not flagged as stopped early', async () => {
     const schedule: PerfSchedule = { executor: 'vus', stages: [{ durationSec: 1, target: 2, ramp: false }], maxVus: 0, totalSec: 1, mode: 'request', pattern: 'basic' };
-    const res = await runPerfTest(schedule, okIterate(5, 200));
+    const { result: res } = await runPerfTest(schedule, okIterate(5, 200));
     expect(res.stopped).toBe(false);
   });
 
   it('open model (arrival) starts iterations at a rate within the VU cap', async () => {
     const schedule: PerfSchedule = { executor: 'arrival', stages: [{ durationSec: 1, target: 30, ramp: false }], maxVus: 50, totalSec: 1, mode: 'request', pattern: 'arrivals' };
-    const res = await runPerfTest(schedule, okIterate(5, 200));
+    const { result: res } = await runPerfTest(schedule, okIterate(5, 200));
     expect(res.iterations).toBeGreaterThan(0);
     expect(res.requestsPerSec).toBeGreaterThan(0);
     expect(res.peakVus).toBeLessThanOrEqual(50);
@@ -45,22 +45,22 @@ describe('runPerfTest scheduler', () => {
 
   it('counts failures by status code', async () => {
     const schedule: PerfSchedule = { executor: 'vus', stages: [{ durationSec: 1, target: 3, ramp: false }], maxVus: 0, totalSec: 1, mode: 'request', pattern: 'basic' };
-    const res = await runPerfTest(schedule, okIterate(5, 500));
+    const { result: res } = await runPerfTest(schedule, okIterate(5, 500));
     expect(res.iterationsFailed).toBe(res.iterations);
     expect(res.statusCounts['500']).toBe(res.iterations);
   });
 
   it('think time between iterations reduces throughput', async () => {
     const base = { stages: [{ durationSec: 1, target: 1, ramp: false }], maxVus: 0, totalSec: 1, mode: 'request' as const, pattern: 'basic' as const };
-    const noThink = await runPerfTest({ executor: 'vus', ...base }, okIterate(5, 200));
-    const withThink = await runPerfTest({ executor: 'vus', ...base, thinkMinMs: 80, thinkMaxMs: 80 }, okIterate(5, 200));
+    const { result: noThink } = await runPerfTest({ executor: 'vus', ...base }, okIterate(5, 200));
+    const { result: withThink } = await runPerfTest({ executor: 'vus', ...base, thinkMinMs: 80, thinkMaxMs: 80 }, okIterate(5, 200));
     expect(withThink.iterations).toBeLessThan(noThink.iterations);
   });
 
   it('fixed count stops at maxIterations, well before the deadline', async () => {
     const schedule: PerfSchedule = { executor: 'vus', stages: [{ durationSec: 10, target: 5, ramp: false }], maxVus: 0, totalSec: 10, maxIterations: 20, mode: 'request', pattern: 'count' };
     const t0 = Date.now();
-    const res = await runPerfTest(schedule, okIterate(2, 200));
+    const { result: res } = await runPerfTest(schedule, okIterate(2, 200));
     expect(res.iterations).toBe(20);          // exactly the cap, not more
     expect(res.stopped).toBe(false);          // reaching the cap is normal completion
     expect(Date.now() - t0).toBeLessThan(9000); // ended at the count, not the 10s deadline
@@ -75,7 +75,7 @@ describe('runPerfTest scheduler', () => {
         { name: '2. GET /profile', ok: true, status: 200, ms: 5, bytes: 256 },
       ] };
     };
-    const res = await runPerfTest(schedule, flowIterate);
+    const { result: res } = await runPerfTest(schedule, flowIterate);
     expect(res.steps).toHaveLength(2);
     expect(res.steps[0].name).toBe('1. POST /login');
     expect(res.requestLatency.max).toBeGreaterThanOrEqual(res.requestLatency.min);

@@ -7,7 +7,7 @@ import { json } from '@codemirror/lang-json';
 import { javascript } from '@codemirror/lang-javascript';
 import { oneDark } from '@codemirror/theme-one-dark';
 import { useStore } from '../../store';
-import type { MockRoute, MockServer, MockHit } from '../../../../shared/types';
+import type { MockRoute, MockServer, MockHit, MockFieldMatcher, MockBodyMatcher } from '../../../../shared/types';
 import { v4 as uuidv4 } from 'uuid';
 import { getMethodColor, getStatusColor } from '../../../../shared/colors';
 import { cloudEnabled } from '../../lib/cloud-push';
@@ -26,6 +26,116 @@ const METHODS_PLUS_ANY = ['ANY', 'GET', 'POST', 'PUT', 'PATCH', 'DELETE', 'HEAD'
 const MOCK_FAULTS = [
   'EMPTY_RESPONSE', 'MALFORMED_RESPONSE_CHUNK', 'RANDOM_DATA_THEN_CLOSE', 'CONNECTION_RESET_BY_PEER',
 ] as const;
+
+const FIELD_OPS = ['equals', 'contains', 'matches', 'present', 'absent'] as const;
+const BODY_OPS  = ['equals', 'contains', 'matches', 'jsonpath'] as const;
+
+// Match condition editors
+
+const inputCls = 'bg-surface-800 border border-surface-700 rounded px-2 py-1 text-sm font-mono focus:outline-none focus:border-blue-500 placeholder-surface-700';
+const opCls    = 'bg-surface-800 border border-surface-700 rounded px-1.5 py-1 text-xs focus:outline-none focus:border-blue-500';
+
+/** Editable list of header or query matchers. */
+function FieldMatchers({
+  label, keyPlaceholder, matchers, onChange,
+}: {
+  readonly label: string
+  readonly keyPlaceholder: string
+  readonly matchers: MockFieldMatcher[]
+  readonly onChange: (next: MockFieldMatcher[] | undefined) => void
+}) {
+  const t = useT();
+  const list = matchers ?? [];
+  const set = (next: MockFieldMatcher[]) => onChange(next.length ? next : undefined);
+  return (
+    <div>
+      <p className="text-[10px] text-surface-500 mb-1">{label}</p>
+      {list.map((m, i) => (
+        <div key={i} className="flex gap-2 mb-1.5 items-center">
+          <input
+            value={m.key}
+            onChange={e => set(list.map((x, j) => j === i ? { ...x, key: e.target.value } : x))}
+            placeholder={keyPlaceholder}
+            className={`flex-1 ${inputCls}`}
+          />
+          <select
+            value={m.op}
+            onChange={e => set(list.map((x, j) => j === i ? { ...x, op: e.target.value as MockFieldMatcher['op'] } : x))}
+            className={opCls}
+          >
+            {FIELD_OPS.map(o => <option key={o} value={o}>{o}</option>)}
+          </select>
+          {m.op !== 'present' && m.op !== 'absent' && (
+            <input
+              value={m.value ?? ''}
+              onChange={e => set(list.map((x, j) => j === i ? { ...x, value: e.target.value } : x))}
+              placeholder={t('value')}
+              className={`flex-1 ${inputCls}`}
+            />
+          )}
+          <button
+            onClick={() => set(list.filter((_, j) => j !== i))}
+            className="text-surface-600 hover:text-red-400 px-1 text-sm"
+          >✕</button>
+        </div>
+      ))}
+      <button
+        onClick={() => set([...list, { key: '', op: 'equals', value: '' }])}
+        className="text-xs text-blue-400 hover:text-blue-300"
+      >{t('+ Add condition')}</button>
+    </div>
+  );
+}
+
+/** Editable list of body matchers. */
+function BodyMatchers({
+  matchers, onChange,
+}: {
+  readonly matchers: MockBodyMatcher[]
+  readonly onChange: (next: MockBodyMatcher[] | undefined) => void
+}) {
+  const t = useT();
+  const list = matchers ?? [];
+  const set = (next: MockBodyMatcher[]) => onChange(next.length ? next : undefined);
+  return (
+    <div>
+      <p className="text-[10px] text-surface-500 mb-1">{t('Body')}</p>
+      {list.map((m, i) => (
+        <div key={i} className="flex gap-2 mb-1.5 items-center">
+          <select
+            value={m.op}
+            onChange={e => set(list.map((x, j) => j === i ? { ...x, op: e.target.value as MockBodyMatcher['op'] } : x))}
+            className={opCls}
+          >
+            {BODY_OPS.map(o => <option key={o} value={o}>{o}</option>)}
+          </select>
+          {m.op === 'jsonpath' && (
+            <input
+              value={m.path ?? ''}
+              onChange={e => set(list.map((x, j) => j === i ? { ...x, path: e.target.value } : x))}
+              placeholder={t('path e.g. user.id')}
+              className={`flex-1 ${inputCls}`}
+            />
+          )}
+          <input
+            value={m.value ?? ''}
+            onChange={e => set(list.map((x, j) => j === i ? { ...x, value: e.target.value } : x))}
+            placeholder={m.op === 'jsonpath' ? t('expected (optional)') : t('value')}
+            className={`flex-1 ${inputCls}`}
+          />
+          <button
+            onClick={() => set(list.filter((_, j) => j !== i))}
+            className="text-surface-600 hover:text-red-400 px-1 text-sm"
+          >✕</button>
+        </div>
+      ))}
+      <button
+        onClick={() => set([...list, { op: 'contains', value: '' }])}
+        className="text-xs text-blue-400 hover:text-blue-300"
+      >{t('+ Add condition')}</button>
+    </div>
+  );
+}
 
 // Route row
 
@@ -47,6 +157,8 @@ function RouteRow({
   const [draft,        setDraft]        = useState(route);
   const [scriptOpen,   setScriptOpen]   = useState(!!(route.script?.trim()));
   const [scenarioOpen, setScenarioOpen] = useState(!!(route.scenario?.trim()));
+  const condCount = (route.matchQuery?.length ?? 0) + (route.matchHeaders?.length ?? 0) + (route.matchBody?.length ?? 0);
+  const [condOpen,     setCondOpen]     = useState(condCount > 0);
 
   // Derive path param names (e.g. /users/:id -> ['id'])
   const pathParamNames = useMemo(
@@ -82,6 +194,12 @@ function RouteRow({
         )}
         {draft.scenario?.trim() && (
           <span className="text-[10px] text-blue-400/80 shrink-0 truncate max-w-[120px]" title={draft.scenario}>◆ {draft.scenario}</span>
+        )}
+        {condCount > 0 && (
+          <span className="text-[10px] text-cyan-400/80 shrink-0" title={t('Match conditions')}>⧓ {condCount}</span>
+        )}
+        {draft.priority != null && (
+          <span className="text-[10px] text-surface-500 shrink-0" title={t('Priority (1 is highest)')}>P{draft.priority}</span>
         )}
         <span className={`text-xs font-mono w-10 text-right shrink-0 ${getStatusColor(draft.statusCode)}`}>{draft.statusCode}</span>
         {draft.delay ? (
@@ -153,6 +271,16 @@ function RouteRow({
             className="w-24 bg-surface-800 border border-surface-700 rounded px-2 py-1.5 text-sm font-mono focus:outline-none focus:border-blue-500 placeholder-surface-700"
           />
         </div>
+        <div className="flex items-center gap-2">
+          <label className="text-xs text-surface-400 shrink-0" title={t('When several routes match, the lowest number wins (1 is highest). Leave blank to keep list order.')}>{t('Priority')}</label>
+          <input
+            type="number"
+            value={draft.priority ?? ''}
+            onChange={e => setDraft(d => ({ ...d, priority: e.target.value ? Number(e.target.value) : undefined }))}
+            placeholder="-"
+            className="w-16 bg-surface-800 border border-surface-700 rounded px-2 py-1.5 text-sm font-mono text-center focus:outline-none focus:border-blue-500 placeholder-surface-700"
+          />
+        </div>
       </div>
 
       {/* Fault injection */}
@@ -216,6 +344,42 @@ function RouteRow({
             <p className="text-[10px] text-surface-600">
               {t('This route serves only while the scenario is in the required state (default Started); after it serves, the scenario moves to the new state. Lets one path answer differently in sequence.')}
             </p>
+          </div>
+        )}
+      </div>
+
+      {/* Match conditions (query / header / body) */}
+      <div>
+        <button
+          onClick={() => setCondOpen(o => !o)}
+          className="flex items-center gap-1.5 text-[11px] text-surface-400 uppercase tracking-wider hover:text-white transition-colors"
+        >
+          <span className="text-[22px] leading-none">{condOpen ? '▾' : '▸'}</span>
+          <span>{t('Match conditions')}</span>
+          {condCount > 0 && <span className="text-cyan-400 normal-case font-normal tracking-normal ml-1">⧓ {condCount}</span>}
+        </button>
+
+        {condOpen && (
+          <div className="mt-2 flex flex-col gap-3">
+            <p className="text-[10px] text-surface-600">
+              {t('All conditions must pass for this route to match, on top of the method and path. Use these so several routes can share one method and path and answer by query, header, or body.')}
+            </p>
+            <FieldMatchers
+              label={t('Query parameters')}
+              keyPlaceholder={t('param name')}
+              matchers={draft.matchQuery ?? []}
+              onChange={next => setDraft(d => ({ ...d, matchQuery: next }))}
+            />
+            <FieldMatchers
+              label={t('Headers')}
+              keyPlaceholder={t('Header-Name')}
+              matchers={draft.matchHeaders ?? []}
+              onChange={next => setDraft(d => ({ ...d, matchHeaders: next }))}
+            />
+            <BodyMatchers
+              matchers={draft.matchBody ?? []}
+              onChange={next => setDraft(d => ({ ...d, matchBody: next }))}
+            />
           </div>
         )}
       </div>
@@ -501,6 +665,10 @@ export function MockDetailPanel({ mockId }: { readonly mockId: string }) {
   const [nameDraft,  setNameDraft]  = useState(entry?.data.name ?? '');
   const [portDraft,  setPortDraft]  = useState(String(entry?.data.port ?? ''));
   const [proxyDraft, setProxyDraft] = useState(entry?.data.proxyBaseUrl ?? '');
+  const [caCert,     setCaCert]     = useState(entry?.data.tls?.caCertPath ?? '');
+  const [clientCert, setClientCert] = useState(entry?.data.tls?.clientCertPath ?? '');
+  const [clientKey,  setClientKey]  = useState(entry?.data.tls?.clientKeyPath ?? '');
+  const [rejectUnauthorized, setRejectUnauthorized] = useState(entry?.data.tls?.rejectUnauthorized !== false);
   const [error,      setError]      = useState<string | null>(null);
   const [newRouteId, setNewRouteId] = useState<string | null>(null);
   const [activeTab,  setActiveTab]  = useState<'routes' | 'requests'>('routes');
@@ -526,6 +694,7 @@ export function MockDetailPanel({ mockId }: { readonly mockId: string }) {
     if (running) {
       await electron.mockUpdateRoutes(mock.id, updated.routes ?? []);
       await electron.mockUpdateProxy(mock.id, updated.proxyBaseUrl ?? null);
+      await electron.mockUpdateTls(mock.id, updated.tls ?? null);
     }
     if (workspace) await electron.saveWorkspace(workspace);
   }
@@ -564,7 +733,19 @@ export function MockDetailPanel({ mockId }: { readonly mockId: string }) {
   function saveMeta() {
     const port = Number(portDraft);
     if (!port || port < 1 || port > 65535) return;
-    save({ ...mock, name: nameDraft, port, proxyBaseUrl: proxyDraft.trim() || undefined });
+    const proxy = proxyDraft.trim() || undefined;
+    // TLS only applies to a forward; keep it only when there is a proxy and at
+    // least one meaningful field, so a plain forward stores no tls block.
+    const tlsMeaningful = !!proxy && (caCert.trim() || clientCert.trim() || clientKey.trim() || !rejectUnauthorized);
+    const tls = tlsMeaningful
+      ? {
+          caCertPath:     caCert.trim()     || undefined,
+          clientCertPath: clientCert.trim() || undefined,
+          clientKeyPath:  clientKey.trim()  || undefined,
+          rejectUnauthorized,
+        }
+      : undefined;
+    save({ ...mock, name: nameDraft, port, proxyBaseUrl: proxy, tls });
     setEditMeta(false);
   }
 
@@ -605,10 +786,50 @@ export function MockDetailPanel({ mockId }: { readonly mockId: string }) {
               />
               <span className="text-[11px] text-surface-600">{t('Forward requests that match no route to this real server (optional).')}</span>
             </div>
+            {proxyDraft.trim() && (
+              <div className="flex flex-col gap-1.5 pl-1 border-l-2 border-surface-800 ml-1">
+                <span className="text-[10px] text-surface-500 uppercase tracking-wider">{t('Certificate for the forwarded endpoint (optional)')}</span>
+                <div className="grid grid-cols-3 gap-2">
+                  <input
+                    value={caCert}
+                    onChange={e => setCaCert(e.target.value)}
+                    placeholder={t('CA cert path')}
+                    className="bg-surface-800 border border-surface-700 rounded px-2 py-1 text-xs font-mono focus:outline-none focus:border-blue-500 placeholder-surface-700"
+                  />
+                  <input
+                    value={clientCert}
+                    onChange={e => setClientCert(e.target.value)}
+                    placeholder={t('Client cert path')}
+                    className="bg-surface-800 border border-surface-700 rounded px-2 py-1 text-xs font-mono focus:outline-none focus:border-blue-500 placeholder-surface-700"
+                  />
+                  <input
+                    value={clientKey}
+                    onChange={e => setClientKey(e.target.value)}
+                    placeholder={t('Client key path')}
+                    className="bg-surface-800 border border-surface-700 rounded px-2 py-1 text-xs font-mono focus:outline-none focus:border-blue-500 placeholder-surface-700"
+                  />
+                </div>
+                <label className="flex items-center gap-2 cursor-pointer text-[11px] text-surface-400">
+                  <input
+                    type="checkbox"
+                    checked={!rejectUnauthorized}
+                    onChange={e => setRejectUnauthorized(!e.target.checked)}
+                    className="accent-blue-500"
+                  />
+                  <span>{t('Skip TLS verify (dev / self-signed upstream)')}</span>
+                </label>
+                <span className="text-[11px] text-surface-600">{t('Client cert and key enable mutual TLS to the upstream. Leave all blank for a plain forward.')}</span>
+              </div>
+            )}
           </div>
         ) : (
           <button
-            onClick={() => { setNameDraft(mock.name); setPortDraft(String(mock.port)); setProxyDraft(mock.proxyBaseUrl ?? ''); setEditMeta(true); }}
+            onClick={() => {
+              setNameDraft(mock.name); setPortDraft(String(mock.port)); setProxyDraft(mock.proxyBaseUrl ?? '');
+              setCaCert(mock.tls?.caCertPath ?? ''); setClientCert(mock.tls?.clientCertPath ?? '');
+              setClientKey(mock.tls?.clientKeyPath ?? ''); setRejectUnauthorized(mock.tls?.rejectUnauthorized !== false);
+              setEditMeta(true);
+            }}
             className="flex items-center gap-2 hover:text-blue-400 transition-colors group"
             title={t('Click to edit name, port, and proxy')}
           >
@@ -617,6 +838,11 @@ export function MockDetailPanel({ mockId }: { readonly mockId: string }) {
             {mock.proxyBaseUrl && (
               <span className="text-[10px] font-mono text-amber-400/80 border border-amber-800/40 rounded px-1.5 py-0.5" title={t('Unmatched requests are proxied to :url', { url: mock.proxyBaseUrl })}>
                 ⇄ {t('proxy')}
+              </span>
+            )}
+            {mock.proxyBaseUrl && (mock.tls?.clientCertPath || mock.tls?.caCertPath) && (
+              <span className="text-[10px] font-mono text-emerald-400/80 border border-emerald-800/40 rounded px-1.5 py-0.5" title={t('Forward uses a certificate (mutual TLS or custom CA)')}>
+                🔒 {mock.tls?.clientCertPath ? t('mTLS') : t('CA')}
               </span>
             )}
             <span className="text-[10px] text-surface-400 opacity-0 group-hover:opacity-100 transition-opacity">✎</span>

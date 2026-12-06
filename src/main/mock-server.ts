@@ -7,8 +7,10 @@ import * as vm from 'node:vm';
 import dayjs from 'dayjs';
 import { fetch, Headers } from 'undici';
 import { DOMParser } from '@xmldom/xmldom';
-import type { MockServer, MockRoute, MockHit, MockFault } from '../shared/types';
+import type { MockServer, MockRoute, MockHit, MockFault, MockFieldMatcher, MockBodyMatcher, TlsSettings } from '../shared/types';
 import type { faker as FakerType } from '@faker-js/faker';
+import { getByPath } from '../shared/response-table';
+import { buildDispatcher } from './request-exec';
 
 // Hop-by-hop headers, not forwarded to or relayed from the proxy upstream.
 const HOP_BY_HOP = new Set([
@@ -35,6 +37,7 @@ async function getFaker(): Promise<typeof FakerType> {
 const running     = new Map<string, Server>();
 const liveRoutes  = new Map<string, MockRoute[]>();  // mutable - survives route edits
 const liveProxy   = new Map<string, string>();       // serverId -> proxy base URL for unmatched requests
+const liveTls     = new Map<string, TlsSettings>();  // serverId -> TLS used when forwarding upstream
 // serverId -> (scenario -> state). Survives route edits; reset on (re)start.
 const scenarioState = new Map<string, Map<string, string>>();
 
@@ -58,6 +61,25 @@ export function setMockProxy(id: string, baseUrl: string | null | undefined): vo
   else liveProxy.delete(id);
 }
 
+/** True when the TLS settings actually change the forward: a cert/CA path is set,
+ *  or verification is explicitly disabled. An empty object means a plain forward. */
+function tlsIsMeaningful(tls?: TlsSettings | null): tls is TlsSettings {
+  if (!tls) return false;
+  return !!(
+    tls.caCertPath?.trim() ||
+    tls.clientCertPath?.trim() ||
+    tls.clientKeyPath?.trim() ||
+    tls.rejectUnauthorized === false
+  );
+}
+
+/** Set, or clear, the TLS used when forwarding to the upstream. A meaningless or
+ *  empty value clears it, so the forward stays plain. */
+export function setMockTls(id: string, tls: TlsSettings | null | undefined): void {
+  if (tlsIsMeaningful(tls)) liveTls.set(id, tls as TlsSettings);
+  else liveTls.delete(id);
+}
+
 // Path matching
 
 function matchPath(pattern: string, urlPath: string): boolean {
@@ -72,13 +94,85 @@ function matchPath(pattern: string, urlPath: string): boolean {
   }
 }
 
+// Match conditions (query, header, body)
+
+/** Everything a route is matched against, built once per request. */
+export interface RouteMatchInput {
+  method:     string
+  path:       string                    // without query string
+  query:      Record<string, string>
+  headers:    Record<string, string>    // keys lowercased (as Node delivers them)
+  bodyRaw:    string
+  bodyParsed: unknown                    // JSON/XML parsed, for jsonpath matchers
+}
+
+/** Unset priority sorts last, so collections without priorities keep first-match
+ *  order and any explicit priority wins over them. */
+const DEFAULT_PRIORITY = Number.MAX_SAFE_INTEGER;
+
+function fieldMatch(m: MockFieldMatcher, actual: string | undefined): boolean {
+  switch (m.op) {
+    case 'present':  return actual !== undefined;
+    case 'absent':   return actual === undefined;
+    case 'equals':   return actual === (m.value ?? '');
+    case 'contains': return actual !== undefined && actual.includes(m.value ?? '');
+    case 'matches':
+      if (actual === undefined) return false;
+      try { return new RegExp(m.value ?? '').test(actual); } catch { return false; }
+    default:         return false;
+  }
+}
+
+function bodyMatch(m: MockBodyMatcher, bodyRaw: string, bodyParsed: unknown): boolean {
+  switch (m.op) {
+    case 'equals':   return bodyRaw === (m.value ?? '');
+    case 'contains': return bodyRaw.includes(m.value ?? '');
+    case 'matches':
+      try { return new RegExp(m.value ?? '').test(bodyRaw); } catch { return false; }
+    case 'jsonpath': {
+      const found = getByPath(bodyParsed, m.path ?? '');
+      if (found === undefined) return false;
+      if (m.value === undefined) return true;        // presence only
+      return String(found) === m.value;
+    }
+    default:         return false;
+  }
+}
+
+/** All of a route's query/header/body conditions must pass (AND). A route with
+ *  no conditions always passes. */
+function conditionsMatch(route: MockRoute, input: RouteMatchInput): boolean {
+  if (route.matchQuery?.some(m => !fieldMatch(m, input.query[m.key]))) return false;
+  if (route.matchHeaders?.some(m => !fieldMatch(m, input.headers[m.key.toLowerCase()]))) return false;
+  if (route.matchBody?.some(m => !bodyMatch(m, input.bodyRaw, input.bodyParsed))) return false;
+  return true;
+}
+
+function methodEligible(route: MockRoute, method: string): boolean {
+  return route.method === method || route.method === 'ANY';
+}
+
+/** Order two matching routes; the smaller wins. Priority first (1 is highest),
+ *  then a method-specific route over ANY, then original array order. */
+function compareRoutes(a: MockRoute, ai: number, b: MockRoute, bi: number): number {
+  const pa = a.priority ?? DEFAULT_PRIORITY;
+  const pb = b.priority ?? DEFAULT_PRIORITY;
+  if (pa !== pb) return pa - pb;
+  const sa = a.method === 'ANY' ? 1 : 0;
+  const sb = b.method === 'ANY' ? 1 : 0;
+  if (sa !== sb) return sa - sb;
+  return ai - bi;
+}
+
 export function findRoute(routes: MockRoute[], method: string, urlPath: string): MockRoute | null {
-  const path = urlPath.split('?')[0];
-  return (
-    routes.find(r => r.method === method && matchPath(r.path, path)) ??
-    routes.find(r => r.method === 'ANY'  && matchPath(r.path, path)) ??
-    null
-  );
+  return selectRouteFrom(null, routes, {
+    method,
+    path:       urlPath.split('?')[0],
+    query:      extractQueryParams(urlPath),
+    headers:    {},
+    bodyRaw:    '',
+    bodyParsed: {},
+  });
 }
 
 // Scenarios (stateful behavior)
@@ -107,15 +201,27 @@ function scenarioEligible(serverId: string, route: MockRoute): boolean {
   return scenarioStateOf(serverId, route.scenario) === required;
 }
 
-/** findRoute, but scenario-aware: skips routes whose scenario isn't in the
- *  required state, so several stubs can share a path and answer in sequence. */
-function selectRoute(serverId: string, routes: MockRoute[], method: string, urlPath: string): MockRoute | null {
-  const path = urlPath.split('?')[0];
-  return (
-    routes.find(r => r.method === method && matchPath(r.path, path) && scenarioEligible(serverId, r)) ??
-    routes.find(r => r.method === 'ANY'  && matchPath(r.path, path) && scenarioEligible(serverId, r)) ??
-    null
-  );
+/** The best matching route, or null. Considers method/ANY, path, scenario state,
+ *  and the route's query/header/body conditions, then ranks ties by priority,
+ *  method-specificity, and array order (see compareRoutes). A null serverId skips
+ *  scenario gating (context-less callers such as the embeddable lib's findRoute). */
+export function selectRouteFrom(
+  serverId: string | null,
+  routes:   MockRoute[],
+  input:    RouteMatchInput,
+): MockRoute | null {
+  let best: MockRoute | null = null;
+  let bestIdx = -1;
+  routes.forEach((route, idx) => {
+    if (!methodEligible(route, input.method)) return;
+    if (!matchPath(route.path, input.path)) return;
+    if (serverId !== null && !scenarioEligible(serverId, route)) return;
+    if (!conditionsMatch(route, input)) return;
+    if (best === null || compareRoutes(route, idx, best, bestIdx) < 0) {
+      best = route; bestIdx = idx;
+    }
+  });
+  return best;
 }
 
 // Protocol-level fault injection
@@ -318,6 +424,11 @@ async function proxyToUpstream(
   let respBuf: Buffer;
   let timedOut = false;
   try {
+    // A custom CA / client certificate for the upstream. buildDispatcher reads the
+    // cert files and throws a readable error if a path is bad; that surfaces as the
+    // 502 below rather than an opaque handshake failure. No TLS set = plain forward.
+    const tls = liveTls.get(serverId);
+    const dispatcher = tls ? await buildDispatcher(undefined, tls) : undefined;
     const controller = new AbortController();
     const timer = setTimeout(() => { controller.abort(); timedOut = true; }, PROXY_TIMEOUT_MS);
     upstreamResp = await fetch(targetUrl, {
@@ -326,6 +437,7 @@ async function proxyToUpstream(
       body:     method === 'GET' || method === 'HEAD' ? undefined : bodyRaw,
       signal:   controller.signal,
       redirect: 'manual',
+      dispatcher,
     } as Parameters<typeof fetch>[1]);
     clearTimeout(timer);
     respBuf = Buffer.from(await upstreamResp.arrayBuffer());
@@ -382,14 +494,28 @@ export async function handleRequest(
     res.writeHead(204); res.end(); return;
   }
 
-  // Read request body before matching so scripts can inspect it.
+  // Read request body before matching so conditions and scripts can inspect it.
   // Parses JSON or XML into `request.body`; raw string stays in `request.bodyRaw`.
   const bodyRaw    = await readBody(req);
   const bodyParsed = parseRequestBody(bodyRaw, req.headers['content-type'] ?? '');
 
+  // Node lowercases header keys; reused for both matching and the script context.
+  const reqHeaders: Record<string, string> = {};
+  Object.entries(req.headers).forEach(([k, v]) => {
+    if (v !== undefined) reqHeaders[k] = Array.isArray(v) ? v.join(', ') : v;
+  });
+  const query = extractQueryParams(urlPath);
+
   // Always read from liveRoutes so edits apply without restart
   const routes = liveRoutes.get(serverId) ?? [];
-  const route  = selectRoute(serverId, routes, method, urlPath);
+  const route  = selectRouteFrom(serverId, routes, {
+    method,
+    path: urlPath.split('?')[0],
+    query,
+    headers: reqHeaders,
+    bodyRaw,
+    bodyParsed,
+  });
 
   if (!route) {
     // No match: proxy to the upstream if one is set, else 404.
@@ -434,16 +560,11 @@ export async function handleRequest(
   }
 
   // Build request context accessible in scripts and {{...}} expressions
-  const reqHeaders: Record<string, string> = {};
-  Object.entries(req.headers).forEach(([k, v]) => {
-    if (v !== undefined) reqHeaders[k] = Array.isArray(v) ? v.join(', ') : v;
-  });
-
   const requestCtx = {
     method,
     path:    urlPath.split('?')[0],
     params:  extractPathParams(route.path, urlPath),
-    query:   extractQueryParams(urlPath),
+    query,
     body:    bodyParsed,
     bodyRaw,
     headers: reqHeaders,
@@ -503,6 +624,7 @@ export async function startMock(server: MockServer): Promise<void> {
 
   liveRoutes.set(server.id, server.routes ?? []);
   setMockProxy(server.id, server.proxyBaseUrl);
+  setMockTls(server.id, server.tls);
   resetScenarios(server.id);
 
   const httpServer = createServer((req: IncomingMessage, res: ServerResponse) => {
@@ -533,6 +655,7 @@ export async function stopMock(id: string): Promise<void> {
   running.delete(id);
   liveRoutes.delete(id);
   liveProxy.delete(id);
+  liveTls.delete(id);
   scenarioState.delete(id);
 }
 
