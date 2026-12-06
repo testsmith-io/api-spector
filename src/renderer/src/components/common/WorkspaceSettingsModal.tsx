@@ -365,7 +365,7 @@ export function WorkspaceSettingsModal({ onClose, initialTab }: { readonly onClo
     <Modal
       onClose={onClose}
       overlayClassName="bg-black/50 z-50 flex items-start justify-center pt-16"
-      panelClassName="bg-surface-900 border border-surface-800 rounded-lg shadow-2xl w-[560px] flex flex-col max-h-[80vh]"
+      panelClassName="bg-surface-900 border border-surface-800 rounded-lg shadow-2xl w-[900px] max-w-[90vw] flex flex-col h-[600px] max-h-[85vh]"
       title={t('Workspace Settings')}
     >
         {confirmDialog}

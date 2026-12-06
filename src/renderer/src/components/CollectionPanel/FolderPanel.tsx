@@ -107,7 +107,7 @@ export function FolderPanel() {
           >
             {t(tab.label)}
             {tab.badge > 0 && (
-              <span className="ml-1 text-[10px] bg-surface-600 text-white rounded px-1 font-medium">{tab.badge}</span>
+              <span className="ml-1 text-[10px] bg-blue-600 text-white rounded px-1 font-medium">{tab.badge}</span>
             )}
           </button>
         ))}

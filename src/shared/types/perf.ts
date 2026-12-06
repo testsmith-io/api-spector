@@ -171,6 +171,11 @@ export interface PerfShardSummary {
   label: string
   iterations: number
   iterationsFailed: number
+  /** This shard's own throughput and iteration latency, so a distributed run can
+   *  show what each worker handled. */
+  iterationsPerSec: number
+  p95: number
+  meanMs: number
 }
 
 /** A latency distribution as integer-millisecond buckets, so several shards'

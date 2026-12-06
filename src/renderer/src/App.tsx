@@ -15,6 +15,7 @@ import { ResponseViewer } from './components/ResponseViewer/ResponseViewer';
 import { ErrorBoundary } from './components/common/ErrorBoundary';
 import { WelcomeScreen } from './components/common/WelcomeScreen';
 import { Toolbar } from './components/common/Toolbar';
+import { Tooltip } from './components/common/Tooltip';
 import { RunnerModal } from './components/Runner/RunnerModal';
 import { CoverageModal } from './components/Coverage/CoverageModal';
 import { CompareModal } from './components/Compare/CompareModal';
@@ -35,13 +36,14 @@ const MockPanel             = lazy(() => import('./components/MockPanel/MockPane
 const MockDetailPanel       = lazy(() => import('./components/MockPanel/MockDetailPanel').then(m => ({ default: m.MockDetailPanel })));
 const RecorderPanel         = lazy(() => import('./components/MockPanel/RecorderPanel').then(m => ({ default: m.RecorderPanel })));
 const ContractPanel         = lazy(() => import('./components/ContractPanel/ContractPanel').then(m => ({ default: m.ContractPanel })));
-const ContractResultsPanel  = lazy(() => import('./components/ContractPanel/ContractResultsPanel').then(m => ({ default: m.ContractResultsPanel })));
-const ContractDesignerModal = lazy(() => import('./components/ContractPanel/ContractDesignerModal').then(m => ({ default: m.ContractDesignerModal })));
+const ContractsOverview     = lazy(() => import('./components/ContractPanel/ContractsOverview').then(m => ({ default: m.ContractsOverview })));
+const ContractDesigner      = lazy(() => import('./components/ContractPanel/ContractDesignerModal').then(m => ({ default: m.ContractDesigner })));
 const GitDiffPane           = lazy(() => import('./components/GitPanel/GitDiffPane').then(m => ({ default: m.GitDiffPane })));
 const GitPanel              = lazy(() => import('./components/GitPanel/GitPanel').then(m => ({ default: m.GitPanel })));
+const GitCiPipeline         = lazy(() => import('./components/GitPanel/GitPanel').then(m => ({ default: m.CiPipelineEditor })));
 const FlowsPanel            = lazy(() => import('./components/Flows/FlowsPanel').then(m => ({ default: m.FlowsPanel })));
 const FlowCanvas            = lazy(() => import('./components/Flows/FlowCanvas').then(m => ({ default: m.FlowCanvas })));
-const DocsGeneratorModal    = lazy(() => import('./components/common/DocsGeneratorModal').then(m => ({ default: m.DocsGeneratorModal })));
+const DocsGenerator         = lazy(() => import('./components/common/DocsGeneratorModal').then(m => ({ default: m.DocsGenerator })));
 import { UpdateToast } from './components/common/UpdateToast';
 import { ProductTour } from './components/common/ProductTour';
 import { useT } from './i18n';
@@ -161,7 +163,7 @@ function ActivityBarBtn ( {
       {/* Badge lives outside the button so it isn't visible text conflicting with
           the aria-label (axe: label-content-name-mismatch). */}
       {badge !== undefined && badge > 0 && (
-        <span aria-hidden="true" className="pointer-events-none absolute top-1 right-1 text-[9px] bg-surface-600 text-white rounded-full w-3.5 h-3.5 flex items-center justify-center font-medium leading-none">
+        <span aria-hidden="true" className="pointer-events-none absolute top-1 right-1 text-[9px] bg-blue-600 text-white rounded-full w-3.5 h-3.5 flex items-center justify-center font-semibold leading-none">
           {badge > 9 ? '9+' : badge}
         </span>
       )}
@@ -271,7 +273,9 @@ export default function App () {
   const closeAllTabs = useStore( s => s.closeAllTabs );
   const closeOtherTabs = useStore( s => s.closeOtherTabs );
   const [tabContextMenu, setTabContextMenu] = useState<{ x: number; y: number; tabId: string } | null>( null );
-  const showGeneratorPanel = useStore( s => s.showGeneratorPanel );
+  const mainTool = useStore( s => s.mainTool );
+  const setMainTool = useStore( s => s.setMainTool );
+  const gitTab = useStore( s => s.gitTab );
   const sidebarTab = useStore( s => s.sidebarTab );
   const collectionPanelOpen = useStore( s => s.collectionPanelOpen );
   const folderPanel = useStore( s => s.folderPanel );
@@ -309,7 +313,6 @@ export default function App () {
 
   const [sidebarOpen, setSidebarOpen] = useState( true );
   const [responseOpen, setResponseOpen] = useState( false );
-  const [docsModalOpen, setDocsModalOpen] = useState( false );
   const [sidebarWidth, setSidebarWidth] = useState( 256 );
   const [requestPaneWidth, setRequestPaneWidth] = useState<number | null>( null );
   const dragging = useRef<'sidebar' | 'request' | null>( null );
@@ -571,6 +574,8 @@ export default function App () {
   }, [activeTabId, activeTab?.lastResponse] );
 
   function selectPanel ( tab: 'collections' | 'history' | 'mocks' | 'contracts' | 'git' | 'flows' | 'perf' ) {
+    // Leaving a full-screen tool (code/docs generation) back to a section.
+    if ( mainTool !== 'none' ) setMainTool( 'none' );
     if ( sidebarTab === tab && sidebarOpen ) {
       setSidebarOpen( false );
     } else {
@@ -587,10 +592,6 @@ export default function App () {
       <CommandPalette />
       <UpdateToast />
       <ProductTour />
-      <Suspense fallback={null}>
-        {contractDesignerOpen && <ContractDesignerModal seed={contractDesignerSeed ?? undefined} onClose={closeContractDesigner} />}
-        {docsModalOpen && <DocsGeneratorModal onClose={() => setDocsModalOpen( false )} />}
-      </Suspense>
       {/* macOS drag region with centered title; hidden on Windows (native title bar). */}
       {window.electron.platform !== 'win32' && (
         <div className="drag-region flex-shrink-0 bg-surface-950 flex items-center justify-center">
@@ -610,7 +611,7 @@ export default function App () {
       )}
 
       {/* Header */}
-      <Toolbar onOpenDocs={() => setDocsModalOpen( true )} />
+      <Toolbar />
 
       {workspace ? (
         <div className="flex flex-1 min-h-0">
@@ -677,6 +678,16 @@ export default function App () {
             </ActivityBarBtn>
           </div>
 
+          {/* A full-area tool (code or docs generation) takes over the space
+              beside the activity bar; otherwise the normal side panel + editor. */}
+          {mainTool !== 'none' ? (
+            <section className="flex-1 min-w-0 flex flex-col min-h-0">
+              <Suspense fallback={null}>
+                {mainTool === 'codegen' ? <GeneratorPanel /> : <DocsGenerator onClose={() => setMainTool( 'none' )} />}
+              </Suspense>
+            </section>
+          ) : (
+          <>
           {/* Side panel */}
           {sidebarOpen ? (
             <>
@@ -687,30 +698,36 @@ export default function App () {
                   </span>
                   <div className="flex items-center gap-1.5">
                     {sidebarTab === 'history' && historyCount > 0 && (
-                      <span className="text-[10px] bg-surface-700 text-surface-400 rounded px-1.5 py-0.5">
+                      <span className="text-[10px] bg-blue-600 text-white rounded px-1.5 py-0.5">
                         {historyCount}
                       </span>
                     )}
                     {sidebarTab === 'collections' && (
-                      <button
-                        data-tour="new-collection"
-                        onClick={() => addCollection( 'New Collection' )}
-                        title={t( 'New collection' )}
-                        className="text-surface-600 hover:text-surface-300 transition-colors text-sm leading-none px-0.5"
-                      >+</button>
+                      <Tooltip label={t( 'New collection' )} align="right">
+                        <button
+                          data-tour="new-collection"
+                          onClick={() => addCollection( 'New Collection' )}
+                          aria-label={t( 'New collection' )}
+                          className="w-6 h-6 inline-flex items-center justify-center rounded text-surface-400 hover:text-surface-100 hover:bg-surface-800 transition-colors text-base leading-none"
+                        >+</button>
+                      </Tooltip>
                     )}
                     {sidebarTab === 'flows' && (
-                      <button
-                        onClick={() => addFlow( 'New Flow' )}
-                        title={t( 'New flow' )}
-                        className="text-surface-600 hover:text-surface-300 transition-colors text-sm leading-none px-0.5"
-                      >+</button>
+                      <Tooltip label={t( 'New flow' )} align="right">
+                        <button
+                          onClick={() => addFlow( 'New Flow' )}
+                          aria-label={t( 'New flow' )}
+                          className="w-6 h-6 inline-flex items-center justify-center rounded text-surface-400 hover:text-surface-100 hover:bg-surface-800 transition-colors text-base leading-none"
+                        >+</button>
+                      </Tooltip>
                     )}
-                    <button
-                      onClick={() => setSidebarOpen( false )}
-                      title={t( 'Collapse sidebar' )}
-                      className="text-surface-600 hover:text-surface-300 transition-colors text-sm leading-none px-0.5"
-                    >‹</button>
+                    <Tooltip label={t( 'Collapse sidebar' )} align="right">
+                      <button
+                        onClick={() => setSidebarOpen( false )}
+                        aria-label={t( 'Collapse sidebar' )}
+                        className="w-6 h-6 inline-flex items-center justify-center rounded text-surface-400 hover:text-surface-100 hover:bg-surface-800 transition-colors text-base leading-none"
+                      >‹</button>
+                    </Tooltip>
                   </div>
                 </div>
                 <Suspense fallback={null}>
@@ -859,11 +876,13 @@ export default function App () {
               </div>
             ) : sidebarTab === 'git' ? (
               <div className="flex-1 min-h-0 flex flex-col">
-                <GitDiffPane />
+                {gitTab === 'ci' ? <GitCiPipeline /> : <GitDiffPane />}
               </div>
             ) : sidebarTab === 'contracts' ? (
               <div className="flex-1 min-h-0 flex flex-col">
-                <ContractResultsPanel />
+                {contractDesignerOpen
+                  ? <ContractDesigner seed={contractDesignerSeed ?? undefined} onClose={closeContractDesigner} />
+                  : <ContractsOverview />}
               </div>
             ) : sidebarTab === 'mocks' && recorderRunning ? (
               <div className="flex-1 min-h-0">
@@ -1001,12 +1020,7 @@ export default function App () {
             )}
             </Suspense>
           </main>
-
-          {/* Generator panel (right drawer) */}
-          {showGeneratorPanel && (
-            <aside className="w-[480px] flex-shrink-0 border-l border-surface-800 flex flex-col overflow-hidden">
-              <Suspense fallback={null}><GeneratorPanel /></Suspense>
-            </aside>
+          </>
           )}
         </div>
       ) : (

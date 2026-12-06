@@ -346,7 +346,7 @@ export function EnvironmentEditor({ onClose }: { readonly onClose: () => void })
         onClose={onClose}
         closeOnEscape={pendingEncryptIdx === null}
         overlayClassName="bg-black/50 z-50 flex items-center justify-center"
-        panelClassName="bg-surface-900 border border-surface-800 rounded-lg shadow-2xl flex w-[780px] max-h-[80vh]"
+        panelClassName="bg-surface-900 border border-surface-800 rounded-lg shadow-2xl flex w-[900px] max-w-[90vw] h-[600px] max-h-[85vh]"
       >
           {/* Sidebar */}
           <div className="w-44 border-r border-surface-800 flex flex-col flex-shrink-0">

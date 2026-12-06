@@ -287,7 +287,7 @@ function ChangesTab({ status, onRefresh, reloadWorkspace, scoped }: { readonly s
           onClick={toggleRebase}
           aria-pressed={pullRebase}
           title={pullRebase ? t('Pull uses rebase (click for merge)') : t('Pull uses merge (click for rebase)')}
-          className={`text-[10px] px-1.5 py-0.5 rounded transition-colors ${pullRebase ? 'text-blue-300 bg-blue-900/30' : 'text-surface-500 hover:text-surface-300'}`}
+          className={`inline-flex items-center justify-center h-7 px-2 text-xs rounded transition-colors ${pullRebase ? 'text-blue-300 bg-blue-900/30' : 'text-surface-500 hover:text-surface-300'}`}
         >
           {t('rebase')}
         </button>
@@ -295,7 +295,7 @@ function ChangesTab({ status, onRefresh, reloadWorkspace, scoped }: { readonly s
           onClick={fetch}
           disabled={fetching}
           title={t('Fetch from remote (update ahead/behind, no merge)')}
-          className="text-xs px-1.5 py-0.5 rounded text-surface-400 hover:text-white transition-colors disabled:opacity-40"
+          className="inline-flex items-center justify-center h-7 px-2 text-xl leading-none rounded text-surface-400 hover:text-white transition-colors disabled:opacity-40"
         >
           {fetching ? '…' : '⟳'}
         </button>
@@ -303,7 +303,7 @@ function ChangesTab({ status, onRefresh, reloadWorkspace, scoped }: { readonly s
           onClick={pull}
           disabled={pulling}
           title={needsPull ? t('Pull (:count behind)', { count: status.behind }) : t('Pull')}
-          className={`flex items-center gap-0.5 text-xs px-1.5 py-0.5 rounded transition-colors disabled:opacity-40 ${
+          className={`inline-flex items-center justify-center gap-0.5 h-7 px-2 text-sm rounded transition-colors disabled:opacity-40 ${
             needsPull
               ? 'text-amber-300 bg-amber-900/30 hover:bg-amber-900/50'
               : 'text-surface-400 hover:text-white'
@@ -315,7 +315,7 @@ function ChangesTab({ status, onRefresh, reloadWorkspace, scoped }: { readonly s
           onClick={() => push()}
           disabled={pushing}
           title={needsPush ? t('Push (:count unpushed)', { count: status.ahead }) : status.remote ? t('Push') : t('Push & set upstream')}
-          className={`flex items-center gap-0.5 text-xs px-1.5 py-0.5 rounded transition-colors disabled:opacity-40 ${
+          className={`inline-flex items-center justify-center gap-0.5 h-7 px-2 text-sm rounded transition-colors disabled:opacity-40 ${
             needsPush
               ? 'text-blue-300 bg-blue-900/30 hover:bg-blue-900/50'
               : 'text-surface-400 hover:text-white'
@@ -1312,7 +1312,7 @@ function BranchesTab({ onRefresh, reloadWorkspace }: { readonly onRefresh: () =>
 
 // CI tab
 
-function CiTab() {
+export function CiTab() {
   const t = useT();
   const environments = useStore(s => s.environments);
   const envList = Object.values(environments);
@@ -1322,8 +1322,10 @@ function CiTab() {
   const [platform,     setPlatform]     = useState<CiPlatform>('unknown');
   const [envId,        setEnvId]        = useState('');
   const [tags,         setTags]         = useState('');
-  const [preview,      setPreview]      = useState('');
-  const [edited,       setEdited]       = useState(false);
+  const preview = useStore(s => s.ciPreview);
+  const edited  = useStore(s => s.ciEdited);
+  const setCiGenerated = useStore(s => s.setCiGenerated);
+  const ciRegenNonce = useStore(s => s.ciRegenNonce);
   const [written,      setWritten]      = useState(false);
   const [error,        setError]        = useState<string | null>(null);
 
@@ -1366,8 +1368,7 @@ function CiTab() {
   // Regenerate only when a setting changes (platform/env/tags), which discards
   // manual edits. Incidental store updates don't overwrite what the user typed.
   useEffect(() => {
-    setPreview(buildGenerated());
-    setEdited(false);
+    setCiGenerated(buildGenerated());
     setWritten(false);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [platform, envId, tags]);
@@ -1375,20 +1376,16 @@ function CiTab() {
   // Sync the pipeline with background changes only while the user hasn't edited
   // it by hand - manual edits are never silently overwritten.
   useEffect(() => {
-    if (!edited) { setPreview(buildGenerated()); setWritten(false); }
-  }, [buildGenerated, edited]);
+    if (!edited) { setCiGenerated(buildGenerated()); setWritten(false); }
+  }, [buildGenerated, edited, setCiGenerated]);
 
-  function regenerate() {
-    setPreview(buildGenerated());
-    setEdited(false);
+  // The main-area "Regenerate" button bumps the nonce; rebuild from settings.
+  useEffect(() => {
+    if (ciRegenNonce === 0) return;
+    setCiGenerated(buildGenerated());
     setWritten(false);
-  }
-
-  function editPreview(value: string) {
-    setPreview(value);
-    setEdited(true);
-    setWritten(false);
-  }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [ciRegenNonce]);
 
   async function write() {
     try {
@@ -1474,33 +1471,43 @@ function CiTab() {
         </div>
       </div>
 
-      {/* Pipeline (editable). Edits are written to disk as-is; changing a
-          setting above regenerates and discards them. */}
-      <div className="flex-1 flex flex-col min-h-0">
-        <div className="px-3 pt-2 pb-1 flex items-center justify-between">
-          <p className="text-[10px] uppercase tracking-widest text-surface-600 font-semibold">
-            {t('Pipeline')}
-            {edited && <span className="ml-2 text-amber-400/80 normal-case tracking-normal font-normal">{t('(edited)')}</span>}
-          </p>
-          <button
-            onClick={regenerate}
-            disabled={!edited}
-            title={t('Discard edits and regenerate from the settings above')}
-            className="text-[10px] text-surface-400 hover:text-white disabled:opacity-40 disabled:cursor-default transition-colors"
-          >
-            {t('↺ Regenerate')}
-          </button>
-        </div>
-        <textarea
-          value={preview}
-          onChange={e => editPreview(e.target.value)}
-          spellCheck={false}
-          autoCapitalize="off"
-          autoCorrect="off"
-          aria-label={t('Pipeline file contents')}
-          className="flex-1 min-h-0 mx-3 mb-3 resize-none bg-surface-900 border border-surface-800 rounded px-3 py-2 text-[10px] font-mono text-surface-300 leading-relaxed focus:outline-none focus:border-blue-500 whitespace-pre"
-        />
+    </div>
+  );
+}
+
+// The pipeline file editor, rendered in the main area so the YAML has room. Its
+// content is shared with CiTab (the Git side panel) via the store.
+export function CiPipelineEditor() {
+  const t = useT();
+  const preview = useStore(s => s.ciPreview);
+  const edited = useStore(s => s.ciEdited);
+  const setCiPreview = useStore(s => s.setCiPreview);
+  const requestCiRegen = useStore(s => s.requestCiRegen);
+  return (
+    <div className="flex-1 min-h-0 flex flex-col p-3 gap-2">
+      <div className="flex items-center justify-between">
+        <p className="text-[10px] uppercase tracking-widest text-surface-600 font-semibold">
+          {t('Pipeline')}
+          {edited && <span className="ml-2 text-amber-300 normal-case tracking-normal font-normal">{t('(edited)')}</span>}
+        </p>
+        <button
+          onClick={() => requestCiRegen()}
+          disabled={!edited}
+          title={t('Discard edits and regenerate from the settings')}
+          className="text-[10px] text-surface-400 hover:text-white disabled:opacity-40 disabled:cursor-default transition-colors"
+        >
+          {t('↺ Regenerate')}
+        </button>
       </div>
+      <textarea
+        value={preview}
+        onChange={e => setCiPreview(e.target.value)}
+        spellCheck={false}
+        autoCapitalize="off"
+        autoCorrect="off"
+        aria-label={t('Pipeline file contents')}
+        className="flex-1 min-h-0 w-full resize-none bg-surface-900 border border-surface-800 rounded px-3 py-2 text-xs font-mono text-surface-300 leading-relaxed focus:outline-none focus:border-blue-500 whitespace-pre"
+      />
     </div>
   );
 }
@@ -1512,7 +1519,9 @@ export function GitPanel() {
   const { reloadWorkspace } = useWorkspaceLoader();
   const [info,    setInfo]    = useState<GitRepoInfo | null>(null);
   const [status,  setStatus]  = useState<GitStatus | null>(null);
-  const [tab,     setTab]     = useState<Tab>('changes');
+  // Sub-tab lives in the store so the CI pipeline can render in the main area.
+  const tab    = useStore(s => s.gitTab);
+  const setTab = useStore(s => s.setGitTab);
   const [loading, setLoading] = useState(true);
   const [busy,    setBusy]    = useState(false);
 
@@ -1621,7 +1630,7 @@ export function GitPanel() {
           >
             {item === 'ci' ? 'CI' : item}
             {item === 'changes' && totalChanges > 0 && (
-              <span className="ml-1 bg-surface-700 text-surface-300 rounded px-1 text-[9px]">{totalChanges}</span>
+              <span className="ml-1 bg-blue-600 text-white rounded px-1 text-[9px]">{totalChanges}</span>
             )}
           </button>
         ))}

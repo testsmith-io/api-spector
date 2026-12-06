@@ -28,3 +28,11 @@ const electronStub: any = new Proxy({}, {
   removeEventListener: () => {},
   dispatchEvent: () => false,
 }));
+
+// ResizeObserver stub (jsdom has none); used by the response tab-bar overflow.
+
+(globalThis as any).ResizeObserver = (globalThis as any).ResizeObserver ?? class {
+  observe() {}
+  unobserve() {}
+  disconnect() {}
+};

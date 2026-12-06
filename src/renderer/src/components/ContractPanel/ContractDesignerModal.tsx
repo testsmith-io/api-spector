@@ -3,7 +3,6 @@
 
 import React, { useEffect, useRef, useState } from 'react';
 import { useStore } from '../../store';
-import { Modal } from '../common/Modal';
 import { useToast, Toast } from '../common/Toast';
 import { useConfirm } from '../common/useConfirm';
 import { designContractToMock } from '../../../../shared/design-mock';
@@ -61,7 +60,7 @@ function KVRows({ label, rows, onChange, keyPlaceholder = 'name', valuePlacehold
   );
 }
 
-export function ContractDesignerModal({ seed, onClose }: { readonly seed?: Partial<DesignInteraction>; readonly onClose: () => void }) {
+export function ContractDesigner({ seed, onClose }: { readonly seed?: Partial<DesignInteraction>; readonly onClose: () => void }) {
   const workspace     = useStore(s => s.workspace);
   const workspacePath = useStore(s => s.workspacePath);
   const setWorkspace  = useStore(s => s.setWorkspace);
@@ -186,13 +185,13 @@ export function ContractDesignerModal({ seed, onClose }: { readonly seed?: Parti
   }
 
   return (
-    <Modal
-      onClose={onClose}
-      title={t('Contract Designer')}
-      subtitle={t('Design a consumer-driven contract up front - no endpoint required - then publish it to API Spector Cloud.')}
-      panelClassName="bg-surface-900 border border-surface-700 rounded-xl w-[min(1000px,94vw)] h-[min(760px,90vh)] flex flex-col"
-    >
+    <div className="flex flex-col h-full min-h-0 bg-surface-950">
       {confirmDialog}
+      <div className="flex items-center gap-3 px-5 py-2.5 border-b border-surface-800 flex-shrink-0">
+        <button onClick={onClose} className="text-xs text-surface-400 hover:text-white inline-flex items-center gap-1" title={t('Back to contracts')}>← {t('Back')}</button>
+        <span className="text-sm font-semibold text-white">{t('Contract Designer')}</span>
+        <span className="text-[11px] text-surface-600 truncate hidden sm:inline">{t('Design a consumer-driven contract up front, no endpoint required.')}</span>
+      </div>
       <div className="flex flex-1 min-h-0">
         {/* Contract list */}
         <div className="w-56 shrink-0 border-r border-surface-800 flex flex-col">
@@ -347,6 +346,6 @@ export function ContractDesignerModal({ seed, onClose }: { readonly seed?: Parti
         )}
       </div>
       {toast && <div className="fixed bottom-4 right-4 z-[120] w-96"><Toast toast={toast} /></div>}
-    </Modal>
+    </div>
   );
 }

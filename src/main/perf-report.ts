@@ -79,10 +79,12 @@ export function perfReportToHtml(result: PerfResult, meta: PerfReportMeta = {}):
   const distHtml = (result.shards ?? 1) > 1 ? `
     <h2>Distribution</h2>
     <p class="sub">Load generated across ${result.shards} shards.</p>
-    ${result.shardBreakdown?.length ? `<table><thead><tr><th>Shard</th><th class="num">Iterations</th><th class="num">Failed</th><th class="num">Share</th></tr></thead><tbody>
+    ${result.shardBreakdown?.length ? `<table><thead><tr><th>Shard</th><th class="num">Iterations</th><th class="num">iter/s</th><th class="num">p95</th><th class="num">Failed</th><th class="num">Share</th></tr></thead><tbody>
     ${result.shardBreakdown.map(s => `<tr>
       <td><code>${esc(s.label)}</code></td>
       <td class="num">${s.iterations}</td>
+      <td class="num">${s.iterationsPerSec.toFixed(1)}</td>
+      <td class="num">${ms(s.p95)}</td>
       <td class="num ${s.iterationsFailed > 0 ? 'red' : ''}">${s.iterationsFailed}</td>
       <td class="num">${result.iterations > 0 ? pct((s.iterations / result.iterations) * 100) : '0%'}</td>
     </tr>`).join('')}

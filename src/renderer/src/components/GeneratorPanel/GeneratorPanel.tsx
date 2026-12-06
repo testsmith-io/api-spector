@@ -31,7 +31,7 @@ const TARGETS: TargetDef[] = [
 
 export function GeneratorPanel() {
   const t = useT();
-  const setShowGeneratorPanel = useStore(s => s.setShowGeneratorPanel);
+  const setMainTool = useStore(s => s.setMainTool);
   const collections           = useStore(s => s.collections);
   const environments          = useStore(s => s.environments);
   const activeCollectionId    = useStore(s => s.activeCollectionId);
@@ -92,7 +92,7 @@ export function GeneratorPanel() {
       <div className="flex items-center justify-between px-4 py-2 border-b border-surface-800 flex-shrink-0">
         <h2 className="text-sm font-semibold">{t('Code Generator')}</h2>
         <button
-          onClick={() => setShowGeneratorPanel(false)}
+          onClick={() => setMainTool('none')}
           className="text-surface-400 hover:text-white text-lg leading-none"
         >×</button>
       </div>

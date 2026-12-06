@@ -8,17 +8,23 @@ import type { ReactNode } from 'react';
 export function Tooltip({
   label,
   align = 'center',
+  className = '',
   children,
 }: {
   readonly label: string
   readonly align?: 'center' | 'left' | 'right'
+  /** Extra classes for the wrapper (e.g. responsive show/hide to match the
+   *  control it wraps). */
+  readonly className?: string
   readonly children: ReactNode
 }) {
   const pos = align === 'right' ? 'right-0'
     : align === 'left' ? 'left-0'
       : 'left-1/2 -translate-x-1/2';
+  // The wrapper's display comes from `className` when given (so callers can hide
+  // it responsively); otherwise default to inline-flex.
   return (
-    <span className="relative inline-flex group/tip">
+    <span className={`relative group/tip ${className || 'inline-flex'}`}>
       {children}
       <span
         aria-hidden="true"
