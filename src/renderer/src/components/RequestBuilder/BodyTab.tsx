@@ -10,7 +10,7 @@ import { KVTable } from './KVTable';
 import { MultipartTable } from './MultipartTable';
 import { varCompletionExtension, varHoverTooltipExtension } from './atCompletions';
 import { jsonWithComments, xmlWithComments, commentKeymap } from './commentKeymap';
-import { useVarNames } from '../../hooks/useVarNames';
+import { useVarSources } from '../../hooks/useVarSources';
 import { useVarValues } from '../../hooks/useVarValues';
 import { useT } from '../../i18n';
 
@@ -32,11 +32,11 @@ export function BodyTab({ request, onChange }: { readonly request: ApiRequest; r
   const body     = request.body;
   const mode     = body.mode;
   const isSoap   = request.protocol === 'soap';
-  const varNames  = useVarNames();
+  const { names: varNames, scopeOf } = useVarSources();
   const varValues = useVarValues();
   const varExt    = useMemo(
-    () => [varCompletionExtension(varNames), varHoverTooltipExtension(varValues)],
-    [varNames, varValues],
+    () => [varCompletionExtension(varNames, scopeOf), varHoverTooltipExtension(varValues)],
+    [varNames, scopeOf, varValues],
   );
 
   function setMode(m: BodyMode) {

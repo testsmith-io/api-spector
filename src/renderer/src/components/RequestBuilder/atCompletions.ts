@@ -7,6 +7,7 @@ import { hoverTooltip, showTooltip, type EditorView, type Tooltip } from '@codem
 import { StateField } from '@codemirror/state';
 import { syntaxTree } from '@codemirror/language';
 import { FAKER_NS_ALL, FAKER_ALL } from './fakerCatalog';
+import { SCOPE_LABEL, SCOPE_HEX, scopeRank, type VarScope } from '../../lib/varScopes';
 
 // Built-in dynamic variables
 
@@ -561,7 +562,7 @@ export function makeAtCompletionSource(varNames: string[], libraries: LibrarySou
           .map(n => ({
             label:  n,
             type:   'variable',
-            apply:  n + '}}',
+            apply:  closeVar(n),
             boost:  2,
           })),
         validFor: /^\w*$/,
@@ -772,12 +773,47 @@ export function varHoverTooltipExtension(varValues: Record<string, string>) {
   });
 }
 
-/** CodeMirror extension: only {{varname}} completions, for body/raw editors. */
-export function varCompletionExtension(varNames: string[]) {
-  const allNames = [...DYNAMIC_VAR_NAMES, ...varNames];
-  return autocompletion({
-    override: [
-      (context: CompletionContext): CompletionResult | null => {
+// Section (group header) for a scope, with a colour matching the input-field
+// dropdown. Cached so every item of a scope shares one section object, and the
+// header DOM is built lazily (only in the browser, never in the node tests).
+const SECTION_CACHE = new Map<VarScope, { name: string; rank: number; header: () => HTMLElement }>();
+function scopeSection(scope: VarScope) {
+  let s = SECTION_CACHE.get(scope);
+  if (!s) {
+    s = {
+      name: SCOPE_LABEL[scope],
+      rank: scopeRank(scope),
+      header: () => {
+        const el = document.createElement('div');
+        el.className = 'cm-completionSectionHeader';
+        el.textContent = SCOPE_LABEL[scope];
+        el.style.color = SCOPE_HEX[scope];
+        return el;
+      },
+    };
+    SECTION_CACHE.set(scope, s);
+  }
+  return s;
+}
+
+// Insert `text` followed by `}}`, reusing a `}}` already right after the cursor
+// instead of adding a second pair. Prevents `{{var}}}}` when a completion is
+// accepted inside an existing token. Leaves the caret after the closing braces.
+function closeVar(text: string): (view: EditorView, c: Completion, from: number, to: number) => void {
+  return (view, _c, from, to) => {
+    const already = view.state.doc.sliceString(to, to + 2) === '}}';
+    view.dispatch({
+      changes: { from, to, insert: already ? text : text + '}}' },
+      selection: { anchor: from + text.length + 2 },
+    });
+  };
+}
+
+/** The {{…}} completion source for body/raw editors. `scopeOf` tags each user
+ *  variable with where it comes from so the popup groups them under a section
+ *  header per scope. Exported for testing. */
+export function makeVarCompletionSource(varNames: string[], scopeOf: Record<string, VarScope> = {}) {
+  return (context: CompletionContext): CompletionResult | null => {
         const line       = context.state.doc.lineAt(context.pos);
         const textBefore = line.text.slice(0, context.pos - line.from);
 
@@ -790,7 +826,7 @@ export function varCompletionExtension(varNames: string[]) {
             from:     context.pos - fakerSubMatch[2].length,
             options:  subs
               .filter(c => c.label.toLowerCase().includes(q))
-              .map(c => ({ ...c, apply: c.label + '()}}' })),
+              .map(c => ({ ...c, apply: closeVar(c.label + '()') })),
             validFor: /^\w*$/,
           };
         }
@@ -815,45 +851,48 @@ export function varCompletionExtension(varNames: string[]) {
           return {
             from:     context.pos - partial.length,
             options:  [
-              { label: "dayjs().format('YYYY-MM-DD')",          type: 'function', apply: "dayjs().format('YYYY-MM-DD')}}", info: 'Current date as YYYY-MM-DD' },
-              { label: "dayjs().toISOString()",                 type: 'function', apply: "dayjs().toISOString()}}",        info: 'Current datetime as ISO 8601' },
-              { label: "dayjs().valueOf()",                      type: 'function', apply: "dayjs().valueOf()}}",            info: 'Current Unix timestamp (ms)' },
-              { label: "dayjs().subtract(1,'day').format(...)",  type: 'function', apply: "dayjs().subtract(1,'day').format('YYYY-MM-DD')}}", info: 'Yesterday as YYYY-MM-DD' },
-              { label: "dayjs().add(1,'day').format(...)",       type: 'function', apply: "dayjs().add(1,'day').format('YYYY-MM-DD')}}", info: 'Tomorrow as YYYY-MM-DD' },
+              { label: "dayjs().format('YYYY-MM-DD')",          type: 'function', apply: closeVar("dayjs().format('YYYY-MM-DD')"), info: 'Current date as YYYY-MM-DD' },
+              { label: "dayjs().toISOString()",                 type: 'function', apply: closeVar("dayjs().toISOString()"),        info: 'Current datetime as ISO 8601' },
+              { label: "dayjs().valueOf()",                      type: 'function', apply: closeVar("dayjs().valueOf()"),            info: 'Current Unix timestamp (ms)' },
+              { label: "dayjs().subtract(1,'day').format(...)",  type: 'function', apply: closeVar("dayjs().subtract(1,'day').format('YYYY-MM-DD')"), info: 'Yesterday as YYYY-MM-DD' },
+              { label: "dayjs().add(1,'day').format(...)",       type: 'function', apply: closeVar("dayjs().add(1,'day').format('YYYY-MM-DD')"), info: 'Tomorrow as YYYY-MM-DD' },
             ],
             validFor: /^dayjs[\w().,'"-]*/,
           };
         }
 
-        // {{varname or {{$dynamicVar or {{faker/dayjs starters
+        // {{varname / {{$dynamic / faker|dayjs starters. Grouped by source: a
+        // section header per scope (nearest scope first), then the $dynamic
+        // built-ins, then the expression starters.
         const varMatch = /\{\{(\$?\w*)$/.exec(textBefore);
         if (!varMatch) return null;
         const q = varMatch[1].toLowerCase();
 
-        const varOptions = allNames
+        const userOptions: Completion[] = varNames
           .filter(n => n.toLowerCase().includes(q))
-          .map(n => ({
-            label:  n,
-            type:   'variable' as const,
-            apply:  n + '}}',
-            info:   DYNAMIC_VAR_INFO[n],
-            boost:  n.startsWith('$') ? 1 : 0,
-          }));
+          .sort((a, b) => scopeRank(scopeOf[a] ?? 'collection') - scopeRank(scopeOf[b] ?? 'collection') || a.localeCompare(b))
+          .map(n => ({ label: n, type: 'variable', apply: closeVar(n), section: scopeSection(scopeOf[n] ?? 'collection') }));
 
-        // Also offer faker/dayjs as expression starters
+        const dynOptions: Completion[] = DYNAMIC_VAR_NAMES
+          .filter(n => n.toLowerCase().includes(q))
+          .map(n => ({ label: n, type: 'variable', apply: closeVar(n), info: DYNAMIC_VAR_INFO[n], section: scopeSection('dynamic') }));
+
         const exprStarters: Completion[] = [
-          { label: 'faker',  type: 'property', apply: 'faker.',  info: 'Faker expression (e.g. faker.internet.email())',  boost: 0 },
-          { label: 'dayjs',  type: 'function', apply: 'dayjs().', info: 'Day.js expression (e.g. dayjs().format(...))', boost: 0 },
-        ].filter(c => c.label.includes(q));
+          { label: 'faker', type: 'property', apply: 'faker.',  info: 'Faker expression (e.g. faker.internet.email())' },
+          { label: 'dayjs', type: 'function', apply: 'dayjs().', info: 'Day.js expression (e.g. dayjs().format(...))' },
+        ].filter(c => c.label.includes(q)).map(c => ({ ...c, section: scopeSection('function') }));
 
         return {
           from:     context.pos - varMatch[1].length,
-          options:  [...varOptions, ...exprStarters],
+          options:  [...userOptions, ...dynOptions, ...exprStarters],
           validFor: /^\$?\w*$/,
         };
-      },
-    ],
-  });
+  };
+}
+
+/** CodeMirror extension: only {{varname}} completions, for body/raw editors. */
+export function varCompletionExtension(varNames: string[], scopeOf: Record<string, VarScope> = {}) {
+  return autocompletion({ override: [makeVarCompletionSource(varNames, scopeOf)] });
 }
 
 // Mock body completions
@@ -886,7 +925,7 @@ export function mockBodyCompletionExtension(pathParamNames: string[] = [], varNa
             from:    context.pos - paramsMatch[1].length,
             options: pathParamNames
               .filter(n => n.toLowerCase().includes(q))
-              .map(n => ({ label: n, type: 'variable' as const, apply: n + '}}', info: `Path param :${n}`, boost: 2 })),
+              .map(n => ({ label: n, type: 'variable' as const, apply: closeVar(n), info: `Path param :${n}`, boost: 2 })),
             validFor: /^\w*$/,
           };
         }
@@ -923,7 +962,7 @@ export function mockBodyCompletionExtension(pathParamNames: string[] = [], varNa
             from:    context.pos - fakerSubMatch[2].length,
             options: subs
               .filter(c => c.label.toLowerCase().includes(q))
-              .map(c => ({ ...c, apply: c.label + '()}}' })),
+              .map(c => ({ ...c, apply: closeVar(c.label + '()') })),
             validFor: /^\w*$/,
           };
         }
@@ -947,9 +986,9 @@ export function mockBodyCompletionExtension(pathParamNames: string[] = [], varNa
           return {
             from:    context.pos - dayjsMatch[1].length,
             options: [
-              { label: "dayjs().format('YYYY-MM-DD')", type: 'function' as const, apply: "dayjs().format('YYYY-MM-DD')}}", info: 'Current date' },
-              { label: "dayjs().toISOString()",         type: 'function' as const, apply: "dayjs().toISOString()}}",        info: 'ISO datetime' },
-              { label: "dayjs().valueOf()",              type: 'function' as const, apply: "dayjs().valueOf()}}",            info: 'Unix timestamp ms' },
+              { label: "dayjs().format('YYYY-MM-DD')", type: 'function' as const, apply: closeVar("dayjs().format('YYYY-MM-DD')"), info: 'Current date' },
+              { label: "dayjs().toISOString()",         type: 'function' as const, apply: closeVar("dayjs().toISOString()"),        info: 'ISO datetime' },
+              { label: "dayjs().valueOf()",              type: 'function' as const, apply: closeVar("dayjs().valueOf()"),            info: 'Unix timestamp ms' },
             ],
             validFor: /^dayjs[\w().,'"-]*/,
           };
@@ -962,7 +1001,7 @@ export function mockBodyCompletionExtension(pathParamNames: string[] = [], varNa
 
         const varOptions = allVarNames
           .filter(n => n.toLowerCase().includes(q))
-          .map(n => ({ label: n, type: 'variable' as const, apply: n + '}}', info: DYNAMIC_VAR_INFO[n], boost: n.startsWith('$') ? 1 : 0 }));
+          .map(n => ({ label: n, type: 'variable' as const, apply: closeVar(n), info: DYNAMIC_VAR_INFO[n], boost: n.startsWith('$') ? 1 : 0 }));
 
         const starters: Completion[] = [
           { label: 'request', type: 'property', apply: 'request.', info: 'Incoming request context', boost: 2 },
