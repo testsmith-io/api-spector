@@ -3,9 +3,10 @@
 
 import React, { useRef, useState, useEffect } from 'react';
 import ReactDOM from 'react-dom';
-import { useVarNames } from '../../hooks/useVarNames';
+import { useVarSources } from '../../hooks/useVarSources';
 import { useVarValues } from '../../hooks/useVarValues';
-import { FAKER_NAMESPACES, FAKER_SUB } from '../RequestBuilder/atCompletions';
+import { FAKER_NAMESPACES, FAKER_SUB, DYNAMIC_VAR_NAMES } from '../RequestBuilder/atCompletions';
+import { SCOPE_LABEL, SCOPE_COLOR, scopeRank, type VarScope } from '../../lib/varScopes';
 
 // Staged {{…}} completion, matching the request-body / URL editors: variable
 // name, $dynamic var, or a faker -> namespace -> method drill (plus dayjs
@@ -18,6 +19,7 @@ interface Suggestion {
   type: CompletionType   // drives the completion icon
   close?: boolean        // append }} - a terminal completion
   detail?: string
+  scope?: VarScope       // colours the source label
   boost?: number         // higher sorts first
 }
 
@@ -69,27 +71,56 @@ function PortalDropdown({
   mode: 'var' | 'static'
   onPick: (s: Suggestion) => void
 }) {
+  // Keep the keyboard-highlighted row visible as you arrow through a long list,
+  // matching the code editor's popup (scrolls the nearest container, not the page).
+  const activeRef = useRef<HTMLButtonElement | null>(null);
+  useEffect(() => { activeRef.current?.scrollIntoView({ block: 'nearest' }); }, [activeIndex]);
+
   return ReactDOM.createPortal(
     <ul
       style={{ position: 'fixed', top: pos.top, left: pos.left, minWidth: Math.max(pos.minWidth, 220), zIndex: 9999 }}
       className="max-h-56 overflow-y-auto bg-surface-800 border border-surface-600 rounded shadow-xl text-xs py-0.5"
     >
-      {items.map((s, i) => (
-        <li key={s.label + i}>
-          <button
-            onMouseDown={e => { e.preventDefault(); onPick(s); }}
-            className={`w-full text-left px-2 py-1 font-mono transition-colors flex items-center gap-1.5 ${
-              i === activeIndex ? 'bg-blue-600 text-white' : 'hover:bg-surface-700'
-            }`}
-          >
-            {mode === 'var'
-              ? <span className={`w-3 shrink-0 text-center ${i === activeIndex ? 'text-white/80' : ICON[s.type].cls}`}>{ICON[s.type].glyph}</span>
-              : null}
-            <span className="truncate">{s.label}</span>
-            {s.detail && <span className={`ml-auto pl-2 shrink-0 italic ${i === activeIndex ? 'text-white/70' : 'text-surface-500'}`}>{s.detail}</span>}
-          </button>
-        </li>
-      ))}
+      {(() => {
+        // Render a coloured group header whenever the scope changes, matching
+        // the code editor's sectioned popup. Headers aren't selectable, so
+        // activeIndex still indexes the items array.
+        const rows: React.ReactNode[] = [];
+        let shownScope: VarScope | null = null;
+        items.forEach((s, i) => {
+          if (mode === 'var' && s.scope && s.scope !== shownScope) {
+            shownScope = s.scope;
+            rows.push(
+              <li
+                key={`hdr-${s.scope}`}
+                className={`px-2 pt-1.5 pb-0.5 text-[10px] font-semibold uppercase tracking-wide border-t border-surface-700 first:border-t-0 ${SCOPE_COLOR[s.scope]}`}
+              >
+                {SCOPE_LABEL[s.scope]}
+              </li>,
+            );
+          }
+          rows.push(
+            <li key={s.label + i}>
+              <button
+                ref={i === activeIndex ? activeRef : undefined}
+                onMouseDown={e => { e.preventDefault(); onPick(s); }}
+                className={`w-full text-left px-2 py-1 font-mono transition-colors flex items-center gap-1.5 ${
+                  i === activeIndex ? 'bg-blue-600 text-white' : 'hover:bg-surface-700'
+                }`}
+              >
+                {mode === 'var'
+                  ? <span className={`w-3 shrink-0 text-center ${i === activeIndex ? 'text-white/80' : (s.scope ? SCOPE_COLOR[s.scope] : ICON[s.type].cls)}`}>{ICON[s.type].glyph}</span>
+                  : null}
+                <span className="truncate">{s.label}</span>
+                {s.detail && (
+                  <span className={`ml-auto pl-2 shrink-0 ${i === activeIndex ? 'text-white/70' : 'text-surface-500'} italic`}>{s.detail}</span>
+                )}
+              </button>
+            </li>,
+          );
+        });
+        return rows;
+      })()}
     </ul>,
     document.body,
   );
@@ -120,15 +151,19 @@ export function VarInput({ value: valueProp, onChange, className, wrapperClassNa
   // (else the Collection Variables tab throws on matchAll).
   const value = valueProp ?? '';
   const t         = useT();
-  const varNames  = useVarNames();
+  const { names: varNames, scopeOf } = useVarSources();
   const varValues = useVarValues();
   const inputRef  = useRef<HTMLInputElement>(null);
 
   // Field-local vars take precedence over environment vars, for both
   // autocomplete and the hover preview.
-  const extraKeys   = extraVars ? Object.keys(extraVars) : [];
-  const mergedNames = extraKeys.length ? Array.from(new Set([...extraKeys, ...varNames])) : varNames;
+  const extraKeys    = extraVars ? Object.keys(extraVars) : [];
   const mergedValues = extraKeys.length ? { ...varValues, ...extraVars } : varValues;
+
+  // Scope of a name: field-local extras are 'param', otherwise the resolved
+  // scope (falling back to 'dynamic' for the $built-ins list).
+  const scopeFor = (n: string): VarScope =>
+    (extraVars && n in extraVars) ? 'param' : (scopeOf[n] ?? 'dynamic');
 
   const [suggestions,    setSuggestions]    = useState<Suggestion[]>([]);
   const [suggestionMode, setSuggestionMode] = useState<SuggestionMode>('var');
@@ -195,16 +230,32 @@ export function VarInput({ value: valueProp, onChange, className, wrapperClassNa
         .map(o => ({ label: o.label, type: 'function', insert: o.insert, close: true })), m[1].length);
       return;
     }
-    // {{name / {{$dynamic / faker|dayjs expression starters.
+    // {{name / {{$dynamic / faker|dayjs expression starters. Suggestions are
+    // grouped and ordered by where the variable comes from (param -> request ->
+    // folder -> collection -> environment -> global -> data -> dynamic), with
+    // the source shown as a label; a prefix match to the query still wins.
     m = /\{\{(\$?\w*)$/.exec(before);
     if (m) {
       const q = m[1].toLowerCase();
-      const vars: Suggestion[] = mergedNames
-        .filter(n => n.toLowerCase().includes(q))
-        .map(n => ({ label: n, insert: n, type: 'variable', close: true, boost: n.startsWith('$') ? 1 : 0 }));
+      // Field-local params first, then the scope-ordered user vars; dedup.
+      const seen = new Set<string>();
+      const userNames: string[] = [];
+      for (const n of [...extraKeys, ...varNames]) if (!seen.has(n)) { seen.add(n); userNames.push(n); }
+      // Higher boost sorts first; derive it from the scope's rank so groups stay
+      // in order while prefix matches still float to the top.
+      const scoped = (n: string): Suggestion => {
+        const sc = scopeFor(n);
+        // Source is shown by the group header (below), so no per-row label here.
+        return { label: n, insert: n, type: 'variable', close: true, scope: sc, boost: 100 - scopeRank(sc) };
+      };
+      const vars: Suggestion[] = [
+        ...userNames.filter(n => n.toLowerCase().includes(q)).map(scoped),
+        ...DYNAMIC_VAR_NAMES.filter(n => n.toLowerCase().includes(q))
+          .map(n => ({ label: n, insert: n, type: 'variable' as const, close: true, scope: 'dynamic' as const, boost: 100 - scopeRank('dynamic') })),
+      ];
       const starters: Suggestion[] = [
-        { label: 'faker', insert: 'faker.', type: 'property' as const },
-        { label: 'dayjs', insert: 'dayjs().', type: 'function' as const },
+        { label: 'faker', insert: 'faker.', type: 'property' as const, scope: 'function' as const },
+        { label: 'dayjs', insert: 'dayjs().', type: 'function' as const, scope: 'function' as const },
       ].filter(s => s.label.includes(q));
       show([...sortByMatch(vars, q), ...starters], m[1].length);
       return;

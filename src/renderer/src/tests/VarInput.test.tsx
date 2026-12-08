@@ -9,7 +9,7 @@ import { describe, it, expect, vi, afterEach } from 'vitest';
 import { render, screen, cleanup } from '@testing-library/react';
 
 // Keep the component hermetic - no real store behind the scope hooks / i18n.
-vi.mock('../hooks/useVarNames', () => ({ useVarNames: () => ['baseUrl'] }));
+vi.mock('../hooks/useVarSources', () => ({ useVarSources: () => ({ names: ['baseUrl'], scopeOf: { baseUrl: 'environment' } }) }));
 vi.mock('../hooks/useVarValues', () => ({ useVarValues: () => ({ baseUrl: 'https://x.test' }) }));
 vi.mock('../i18n', () => ({ useT: () => (s: string) => s }));
 

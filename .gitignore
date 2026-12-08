@@ -38,3 +38,6 @@ npm-debug.log*
 
 # Local code-review agent reports (.claude/agents)
 reviews/
+
+# Generated at release time (CycloneDX); attached to the GitHub Release, not committed.
+sbom.json
