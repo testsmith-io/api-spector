@@ -33,6 +33,11 @@ export function WorkspaceSettingsModal({ onClose, initialTab }: { readonly onClo
   const zoom    = useStore(s => s.zoom);
   const setTheme = useStore(s => s.setTheme);
   const setZoom  = useStore(s => s.setZoom);
+  const responseLayout    = useStore(s => s.responseLayout);
+  const setResponseLayout = useStore(s => s.setResponseLayout);
+  // Per-machine (localStorage), applied live - not part of the saved workspace.
+  const defaultRequestTab    = useStore(s => s.defaultRequestTab);
+  const setDefaultRequestTab = useStore(s => s.setDefaultRequestTab);
   const [locale, setLocale] = useLocale();
   const t = useT();
   const { confirm, dialog: confirmDialog } = useConfirm();
@@ -47,7 +52,6 @@ export function WorkspaceSettingsModal({ onClose, initialTab }: { readonly onClo
   const [defaultEnvironment, setDefaultEnvironment] = useState(existing.defaultEnvironment ?? '');
   const [persistHistory, setPersistHistory] = useState(existing.persistHistory ?? false);
   const [performanceTesting, setPerformanceTesting] = useState(existing.performanceTesting ?? false);
-  const [defaultRequestTab, setDefaultRequestTab] = useState<NonNullable<typeof existing.defaultRequestTab>>(existing.defaultRequestTab ?? 'docs');
 
   // Proxy state
   const [proxyUrl,      setProxyUrl]      = useState(existing.proxy?.url ?? '');
@@ -194,11 +198,13 @@ export function WorkspaceSettingsModal({ onClose, initialTab }: { readonly onClo
   // only the last saved values. Side effects (keychain writes, AI config) are
   // kept out of here and stay in save().
   function buildSettings(): NonNullable<NonNullable<typeof workspace>['settings']> {
-    // Start from the existing settings so live-applied appearance (theme, zoom)
-    // and anything this form doesn't manage are preserved.
+    // Start from the existing settings so anything this form doesn't manage is
+    // preserved. Drop legacy per-machine keys that older workspace files may
+    // still carry (appearance + defaultRequestTab now live in localStorage).
     const settings: NonNullable<NonNullable<typeof workspace>['settings']> = {
       ...workspace?.settings,
     };
+    for (const k of ['theme', 'zoom', 'defaultRequestTab']) delete (settings as Record<string, unknown>)[k];
 
     if (proxyUrl.trim()) {
       settings.proxy = { url: proxyUrl.trim() };
@@ -242,8 +248,6 @@ export function WorkspaceSettingsModal({ onClose, initialTab }: { readonly onClo
     else delete settings.performanceTesting;
 
     // Only store a non-default value.
-    if (defaultRequestTab && defaultRequestTab !== 'docs') settings.defaultRequestTab = defaultRequestTab;
-    else delete settings.defaultRequestTab;
 
     // Non-secret connection config only; each block omitted when empty, and the
     // whole `secrets` block dropped when all are.
@@ -331,8 +335,6 @@ export function WorkspaceSettingsModal({ onClose, initialTab }: { readonly onClo
         void (async () => {
           const merged = mergeSettings(workspace?.settings, incoming);
           updateWorkspaceSettings(merged);
-          if (merged.theme) setTheme(merged.theme);
-          if (typeof merged.zoom === 'number') setZoom(merged.zoom);
           const updated = useStore.getState().workspace;
           if (updated) await electron.saveWorkspace(updated);
           onClose();
@@ -518,6 +520,30 @@ export function WorkspaceSettingsModal({ onClose, initialTab }: { readonly onClo
                       }`}
                     >
                       {th === 'system' ? t('⊙ Auto') : th === 'dark' ? t('☾ Dark') : t('☀ Light')}
+                    </button>
+                  ))}
+                </div>
+              </div>
+
+              <div className="flex flex-col gap-1">
+                <label className={labelCls}>
+                  {t('Response panel')}
+                </label>
+                <div className="flex gap-1">
+                  {([
+                    { id: 'right',  label: t('Right of request'), glyph: '▐' },
+                    { id: 'bottom', label: t('Below request'),    glyph: '▂' },
+                  ] as const).map(opt => (
+                    <button
+                      key={opt.id}
+                      onClick={() => setResponseLayout(opt.id)}
+                      className={`flex-1 py-1.5 text-xs rounded transition-colors ${
+                        responseLayout === opt.id
+                          ? 'bg-blue-600 text-white'
+                          : 'bg-surface-800 hover:bg-surface-700 text-surface-300'
+                      }`}
+                    >
+                      <span className="mr-1">{opt.glyph}</span>{opt.label}
                     </button>
                   ))}
                 </div>

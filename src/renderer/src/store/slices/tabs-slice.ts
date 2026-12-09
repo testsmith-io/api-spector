@@ -179,7 +179,7 @@ export const createTabsSlice: StateCreator<
     if (existing) {
       s.activeTabId = existing.id;
     } else {
-      const tab = makeTab(requestId, collectionId, { protocol: protocolFor(s, requestId), defaultTab: s.workspace?.settings?.defaultRequestTab });
+      const tab = makeTab(requestId, collectionId, { protocol: protocolFor(s, requestId), defaultTab: s.defaultRequestTab });
       s.tabs.push(tab);
       s.activeTabId = tab.id;
     }

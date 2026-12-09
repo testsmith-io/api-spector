@@ -499,7 +499,7 @@ export const createCollectionsSlice: StateCreator<
       folder.requestIds.push(req.id);
       s.activeCollectionId = collectionId;
       s.collections[collectionId].dirty = true;
-      const tab = makeTab(req.id, collectionId, { defaultTab: s.workspace?.settings?.defaultRequestTab });
+      const tab = makeTab(req.id, collectionId, { defaultTab: s.defaultRequestTab });
       s.tabs.push(tab);
       s.activeTabId = tab.id;
       syncPanelsToActiveTab(s);
@@ -712,7 +712,7 @@ export const createCollectionsSlice: StateCreator<
     }
     s.collections[collectionId].dirty = true;
     // Open copy in a new tab, preserving protocol so SOAP duplicates land on the SOAP panel.
-    const tab = makeTab(copy.id, collectionId, { protocol: copy.protocol, defaultTab: s.workspace?.settings?.defaultRequestTab });
+    const tab = makeTab(copy.id, collectionId, { protocol: copy.protocol, defaultTab: s.defaultRequestTab });
     s.tabs.push(tab);
     s.activeTabId = tab.id;
     syncPanelsToActiveTab(s);
