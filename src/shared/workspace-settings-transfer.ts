@@ -21,6 +21,10 @@ export const WORKSPACE_SETTINGS_FILE_VERSION = 1;
 // specific and can carry a username/password.
 const LOCAL_ONLY_KEYS: readonly (keyof WorkspaceSettings)[] = ['cloud', 'sync', 'proxy'];
 
+// Keys older workspaces/files may carry that are now per-machine (localStorage)
+// and must never travel: appearance (theme, zoom) and the default request tab.
+const LEGACY_LOCAL_KEYS: readonly string[] = ['theme', 'zoom', 'defaultRequestTab'];
+
 export interface WorkspaceSettingsFile {
   type: typeof WORKSPACE_SETTINGS_FILE_TYPE;
   version: number;
@@ -34,6 +38,7 @@ export interface WorkspaceSettingsFile {
 export function portableSettings(settings: WorkspaceSettings | undefined): WorkspaceSettings {
   const out: WorkspaceSettings = { ...(settings ?? {}) };
   for (const k of LOCAL_ONLY_KEYS) delete out[k];
+  for (const k of LEGACY_LOCAL_KEYS) delete (out as Record<string, unknown>)[k];
   return out;
 }
 

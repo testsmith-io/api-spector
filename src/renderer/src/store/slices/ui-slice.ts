@@ -12,6 +12,12 @@ import { STORAGE_KEYS } from '../../lib/storage-keys';
 
 export type Theme = 'dark' | 'light' | 'system';
 
+/** Where the response panel sits relative to the request builder. */
+export type ResponseLayout = 'right' | 'bottom';
+
+/** Which sub-tab a request opens on. A per-machine workflow preference. */
+export type DefaultRequestTab = 'docs' | 'params' | 'headers' | 'body' | 'auth' | 'scripts';
+
 /** A tool that takes over the main content area (beside the activity bar). */
 export type MainTool = 'none' | 'codegen' | 'docs';
 
@@ -34,6 +40,10 @@ export interface UiSliceState {
   ciRegenNonce: number
   theme: Theme
   zoom: number
+  /** Response panel placement: right of the request (default) or below it. */
+  responseLayout: ResponseLayout
+  /** Sub-tab a request opens on. Per-machine (does not travel with the workspace). */
+  defaultRequestTab: DefaultRequestTab
   sidebarTab: 'collections' | 'history' | 'mocks' | 'contracts' | 'git' | 'flows' | 'perf'
   /** The selected performance test plan (perfPlans live inline in the workspace). */
   activePerfPlanId: string | null
@@ -89,6 +99,8 @@ export interface UiSliceActions {
   requestCiRegen: () => void
   setTheme: (t: Theme) => void
   setZoom: (z: number) => void
+  setResponseLayout: (l: ResponseLayout) => void
+  setDefaultRequestTab: (tab: DefaultRequestTab) => void
   setSidebarTab: (tab: UiSliceState['sidebarTab']) => void
   setActivePerfPlanId: (id: string | null) => void
   setWorkspaceSettingsOpen: (open: boolean) => void
@@ -130,6 +142,8 @@ export const createUiSlice: StateCreator<
   ciRegenNonce: 0,
   theme: (localStorage.getItem(STORAGE_KEYS.theme) as Theme) ?? 'dark',
   zoom: Number(localStorage.getItem(STORAGE_KEYS.zoom) ?? '1.1'),
+  responseLayout: (localStorage.getItem(STORAGE_KEYS.responseLayout) as ResponseLayout) ?? 'right',
+  defaultRequestTab: (localStorage.getItem(STORAGE_KEYS.defaultRequestTab) as DefaultRequestTab) ?? 'docs',
   sidebarTab: 'collections' as UiSliceState['sidebarTab'],
   activePerfPlanId: null,
   workspaceSettingsOpen: false,
@@ -153,15 +167,11 @@ export const createUiSlice: StateCreator<
   setCiGenerated: v => set(s => { s.ciPreview = v; s.ciEdited = false; }),
   requestCiRegen: () => set(s => { s.ciRegenNonce += 1; }),
 
-  // Theme & zoom: persisted in workspace.settings when open, else localStorage.
+  // Theme & zoom: per-machine UI preferences (localStorage only). They do not
+  // travel with the workspace - appearance is a property of the machine/user.
   setTheme: (t) => set(s => {
     s.theme = t;
-    // Mirror to localStorage so the welcome screen remembers the choice.
     localStorage.setItem(STORAGE_KEYS.theme, t);
-    if (s.workspace) {
-      s.workspace.settings ??= {};
-      s.workspace.settings.theme = t;
-    }
     if (t === 'system') {
       const dark = window.matchMedia('(prefers-color-scheme: dark)').matches;
       document.documentElement.classList.toggle('light', !dark);
@@ -173,11 +183,20 @@ export const createUiSlice: StateCreator<
   setZoom: (z) => set(s => {
     s.zoom = z;
     localStorage.setItem(STORAGE_KEYS.zoom, String(z));
-    if (s.workspace) {
-      if (!s.workspace.settings) s.workspace.settings = {};
-      s.workspace.settings.zoom = z;
-    }
     window.electron.setZoomFactor(z);
+  }),
+
+  // Response panel placement: a per-machine UI preference (localStorage only),
+  // like language / product tour / AI settings. It never touches the workspace
+  // file, so it can't cause workspace churn or travel between machines.
+  setResponseLayout: (l) => set(s => {
+    s.responseLayout = l;
+    localStorage.setItem(STORAGE_KEYS.responseLayout, l);
+  }),
+
+  setDefaultRequestTab: (tab) => set(s => {
+    s.defaultRequestTab = tab;
+    localStorage.setItem(STORAGE_KEYS.defaultRequestTab, tab);
   }),
 
   setSidebarTab: (tab) => set(s => { s.sidebarTab = tab; }),

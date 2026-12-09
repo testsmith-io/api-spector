@@ -14,8 +14,6 @@ export function useWorkspaceLoader() {
   const loadFlow         = useStore(s => s.loadFlow);
   const setActiveCollection = useStore(s => s.setActiveCollection);
   const loadContractSnapshot = useStore(s => s.loadContractSnapshot);
-  const setTheme = useStore(s => s.setTheme);
-  const setZoom  = useStore(s => s.setZoom);
 
   const applyWorkspace = useCallback(async (ws: Workspace, path: string) => {
     // Reset to a clean slate before loading the new workspace
@@ -32,9 +30,8 @@ export function useWorkspaceLoader() {
       activeMockId: null,
     });
 
-    // Apply appearance from workspace settings (theme + zoom)
-    if (ws.settings?.theme) setTheme(ws.settings.theme);
-    if (typeof ws.settings?.zoom === 'number') setZoom(ws.settings.zoom);
+    // Appearance (theme + zoom) is a per-machine preference (localStorage), so
+    // it is NOT applied from the workspace here.
 
     // Restore persisted session history when the workspace opts in.
     if (ws.settings?.persistHistory) {
@@ -109,7 +106,7 @@ export function useWorkspaceLoader() {
         setActiveCollection(firstCol.id);
       } catch { /* ignore */ }
     }
-  }, [loadCollection, loadEnvironment, loadMock, loadFlow, loadContractSnapshot, setActiveCollection, setTheme, setZoom]);
+  }, [loadCollection, loadEnvironment, loadMock, loadFlow, loadContractSnapshot, setActiveCollection]);
 
   // Re-read the current workspace from disk and repopulate the store. Used after
   // a cloud sync writes new files into the workspace dir.

@@ -2,8 +2,10 @@
 // SPDX-License-Identifier: MIT
 
 // A workspace settings file carries only the shareable settings: the
-// machine/identity-local cloud and sync blocks never travel, importing never
-// repoints this workspace's sync, and a foreign file is rejected with a message.
+// machine/identity-local cloud, sync and proxy blocks never travel, and the
+// per-machine UI keys (theme, zoom, defaultRequestTab - now kept in
+// localStorage) are stripped even if an older file carries them. Importing
+// never repoints this workspace's sync, and a foreign file is rejected.
 import { describe, it, expect } from 'vitest';
 import {
   WORKSPACE_SETTINGS_FILE_TYPE,
@@ -17,13 +19,17 @@ import type { WorkspaceSettings } from '../shared/workspace-settings-transfer';
 const FULL: WorkspaceSettings = {
   proxy: { url: 'http://proxy:8080', auth: { username: 'u', password: 'p' } },
   piiMaskPatterns: ['authorization'],
-  defaultRequestTab: 'body',
-  theme: 'light',
-  zoom: 1.25,
+  defaultEnvironment: 'staging',
   secrets: { vault: { address: 'https://vault.acme:8200' } },
   cloud: { enabled: true, tokenSet: true },
   sync: { mode: 'cloud', cloudWorkspaceId: 42, baseVersion: 7 },
 };
+
+// A settings object that also carries the legacy per-machine keys (as an older
+// workspace file or hand-edit might).
+const withLegacy = (extra: WorkspaceSettings = {}): WorkspaceSettings =>
+  ({ ...FULL, ...extra, theme: 'light', zoom: 1.25, defaultRequestTab: 'body' } as unknown as WorkspaceSettings);
+const legacyKeys = (s: WorkspaceSettings) => s as unknown as Record<string, unknown>;
 
 describe('portableSettings', () => {
   it('drops the machine/identity-local cloud, sync and proxy blocks', () => {
@@ -32,8 +38,17 @@ describe('portableSettings', () => {
     expect(p.sync).toBeUndefined();
     expect(p.proxy).toBeUndefined();
     // Everything shareable stays.
-    expect(p.theme).toBe('light');
+    expect(p.defaultEnvironment).toBe('staging');
     expect(p.secrets?.vault?.address).toBe('https://vault.acme:8200');
+  });
+
+  it('strips the legacy per-machine keys (theme, zoom, defaultRequestTab)', () => {
+    const p = legacyKeys(portableSettings(withLegacy()));
+    expect(p.theme).toBeUndefined();
+    expect(p.zoom).toBeUndefined();
+    expect(p.defaultRequestTab).toBeUndefined();
+    // Shareable keys on the same object are untouched.
+    expect(p.defaultEnvironment).toBe('staging');
   });
 
   it('does not mutate the input', () => {
@@ -56,7 +71,7 @@ describe('buildSettingsFile', () => {
     expect(file.exportedAt).toBe('2026-11-20T00:00:00.000Z');
     expect(file.settings.cloud).toBeUndefined();
     expect(file.settings.sync).toBeUndefined();
-    expect(file.settings.zoom).toBe(1.25);
+    expect(file.settings.defaultEnvironment).toBe('staging');
   });
 
   it('omits exportedAt when not given', () => {
@@ -74,14 +89,16 @@ describe('parseSettingsFile', () => {
     expect(parsed.sync).toBeUndefined();
   });
 
-  it('strips cloud/sync even if a hand-edited file smuggles them in', () => {
+  it('strips cloud/sync/proxy and legacy per-machine keys even if a file smuggles them in', () => {
     const text = JSON.stringify({
       type: WORKSPACE_SETTINGS_FILE_TYPE,
       version: 1,
-      settings: { theme: 'dark', cloud: { enabled: true }, sync: { mode: 'cloud' } },
+      settings: { defaultEnvironment: 'prod', theme: 'dark', zoom: 1.5, cloud: { enabled: true }, sync: { mode: 'cloud' } },
     });
     const parsed = parseSettingsFile(text);
-    expect(parsed.theme).toBe('dark');
+    expect(parsed.defaultEnvironment).toBe('prod');
+    expect(legacyKeys(parsed).theme).toBeUndefined();
+    expect(legacyKeys(parsed).zoom).toBeUndefined();
     expect(parsed.cloud).toBeUndefined();
     expect(parsed.sync).toBeUndefined();
   });
@@ -104,26 +121,27 @@ describe('parseSettingsFile', () => {
 describe('mergeSettings', () => {
   it('overlays imported settings but keeps the local cloud and sync', () => {
     const current: WorkspaceSettings = {
-      theme: 'dark',
+      defaultEnvironment: 'local',
       cloud: { enabled: true, tokenSet: true },
       sync: { mode: 'cloud', cloudWorkspaceId: 99 },
     };
-    const imported: WorkspaceSettings = { theme: 'light', piiMaskPatterns: ['x-secret'] };
+    const imported: WorkspaceSettings = { defaultEnvironment: 'staging', piiMaskPatterns: ['x-secret'] };
     const merged = mergeSettings(current, imported);
     // Imported values win for shared keys...
-    expect(merged.theme).toBe('light');
+    expect(merged.defaultEnvironment).toBe('staging');
     expect(merged.piiMaskPatterns).toEqual(['x-secret']);
     // ...but this workspace's own sync/cloud are never repointed.
     expect(merged.cloud).toEqual({ enabled: true, tokenSet: true });
     expect(merged.sync).toEqual({ mode: 'cloud', cloudWorkspaceId: 99 });
   });
 
-  it('ignores any cloud/sync/proxy carried on the imported object', () => {
+  it('ignores cloud/sync/proxy and legacy keys carried on the imported object', () => {
     const current: WorkspaceSettings = { sync: { mode: 'git' }, proxy: { url: 'http://local:8080' } };
-    const imported = { theme: 'dark', sync: { mode: 'cloud' }, proxy: { url: 'http://foreign:1' } } as WorkspaceSettings;
+    const imported = { defaultEnvironment: 'staging', theme: 'dark', sync: { mode: 'cloud' }, proxy: { url: 'http://foreign:1' } } as unknown as WorkspaceSettings;
     const merged = mergeSettings(current, imported);
     expect(merged.sync).toEqual({ mode: 'git' });
     expect(merged.proxy).toEqual({ url: 'http://local:8080' });
-    expect(merged.theme).toBe('dark');
+    expect(merged.defaultEnvironment).toBe('staging');
+    expect(legacyKeys(merged).theme).toBeUndefined();
   });
 });

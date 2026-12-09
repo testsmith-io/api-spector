@@ -7,6 +7,8 @@
 export const STORAGE_KEYS = {
   theme:              'theme',
   zoom:               'zoom',
+  responseLayout:     'apiSpector.responseLayout',
+  defaultRequestTab:  'apiSpector.defaultRequestTab',
   activeEnvironmentId: 'activeEnvironmentId',
   runHooks:           'runHooks',
   gitPullRebase:      'apiSpector.git.pullRebase',

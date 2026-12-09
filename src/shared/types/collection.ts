@@ -282,18 +282,16 @@ export interface Workspace {
     /** Name of the environment CLI runs use when no --environment flag is
      *  given, and the app activates when no environment is selected yet. */
     defaultEnvironment?: string
-    /** Which sub-tab a request opens on (default 'docs'). Examples ignore this
-     *  and open on Body. */
-    defaultRequestTab?: 'docs' | 'params' | 'headers' | 'body' | 'auth' | 'scripts'
     /** Persist request/response history to `history.json` in the workspace dir
      *  (gitignored) so it survives restarts. Off by default. */
     persistHistory?: boolean
     /** Show the Performance (load) testing view and its left-nav icon. Off by
      *  default. */
     performanceTesting?: boolean
-    /** UI appearance; travels with the workspace. */
-    theme?: 'dark' | 'light' | 'system'
-    zoom?: number
+    // Note: appearance (theme, zoom) and defaultRequestTab are per-machine UI
+    // preferences kept in localStorage, not here - they do not travel with the
+    // workspace. (Older workspace files may still carry these keys; they are
+    // ignored on load and stripped from the settings-transfer file.)
     /** API Spector Cloud integration. The token is not stored here; it lives in
      *  the OS keychain under `cloud:token`, and `tokenSet` only records that one
      *  exists. */

@@ -315,7 +315,11 @@ export default function App () {
   const [responseOpen, setResponseOpen] = useState( false );
   const [sidebarWidth, setSidebarWidth] = useState( 256 );
   const [requestPaneWidth, setRequestPaneWidth] = useState<number | null>( null );
-  const dragging = useRef<'sidebar' | 'request' | null>( null );
+  // Stacked layout ('bottom') sizes the request pane by height instead of width.
+  const [requestPaneHeight, setRequestPaneHeight] = useState<number | null>( null );
+  const responseLayout = useStore( s => s.responseLayout );
+  const stacked = responseLayout === 'bottom';
+  const dragging = useRef<'sidebar' | 'request' | 'request-v' | null>( null );
   const dragStart = useRef( { x: 0, w: 0 } );
   const leftPaneRef = useRef<HTMLDivElement>( null );
   const rightPaneRef = useRef<HTMLDivElement>( null );
@@ -323,11 +327,13 @@ export default function App () {
   useEffect( () => {
     function onMouseMove ( e: MouseEvent ) {
       if ( !dragging.current ) return;
-      const delta = e.clientX - dragStart.current.x;
       if ( dragging.current === 'sidebar' ) {
-        setSidebarWidth( Math.max( 160, Math.min( 520, dragStart.current.w + delta ) ) );
+        setSidebarWidth( Math.max( 160, Math.min( 520, dragStart.current.w + ( e.clientX - dragStart.current.x ) ) ) );
+      } else if ( dragging.current === 'request-v' ) {
+        // Stacked layout: drag sizes the request pane's height.
+        setRequestPaneHeight( Math.max( 140, Math.min( window.innerHeight - 220, dragStart.current.w + ( e.clientY - dragStart.current.x ) ) ) );
       } else {
-        setRequestPaneWidth( Math.max( 200, Math.min( window.innerWidth - 300, dragStart.current.w + delta ) ) );
+        setRequestPaneWidth( Math.max( 200, Math.min( window.innerWidth - 300, dragStart.current.w + ( e.clientX - dragStart.current.x ) ) ) );
       }
     }
     function onMouseUp () {
@@ -937,41 +943,60 @@ export default function App () {
             ) : activeTab?.kind === 'library' && activeTab.libraryPath ? (
               <LibraryEditorPane key={activeTab.libraryPath} path={activeTab.libraryPath} />
             ) : activeRequest ? (
-              <div className="flex-1 flex min-h-0">
-                {/* Left pane: request builder */}
+              <div className={`flex-1 flex min-h-0 min-w-0 ${stacked ? 'flex-col' : ''}`}>
+                {/* Request pane. Sized by width (right layout) or height (stacked). */}
                 <div
                   ref={leftPaneRef}
                   tabIndex={-1}
                   onMouseDownCapture={() => setFocusedPane( 'request' )}
                   aria-label={t( 'Request pane' )}
-                  className={`min-w-0 flex flex-col overflow-hidden outline-none ${responseOpen && focusedPane === 'request' ? 'ring-1 ring-inset ring-blue-500/30' : ''}`}
-                  style={!responseOpen || requestPaneWidth === null ? { flex: '1 1 0%' } : { width: requestPaneWidth, flexShrink: 0 }}
+                  className={`min-w-0 min-h-0 flex flex-col overflow-hidden outline-none ${responseOpen && focusedPane === 'request' ? 'ring-1 ring-inset ring-blue-500/30' : ''}`}
+                  style={
+                    !responseOpen
+                      ? { flex: '1 1 0%' }
+                      : stacked
+                        ? ( requestPaneHeight === null ? { flex: '1 1 0%' } : { height: requestPaneHeight, flexShrink: 0 } )
+                        : ( requestPaneWidth === null ? { flex: '1 1 0%' } : { width: requestPaneWidth, flexShrink: 0 } )
+                  }
                 >
                   <RequestBuilder request={activeRequest} />
                 </div>
                 {/* Resize + collapse handle. Separator and collapse button are
                     siblings, not nested, so the separator doesn't contain a
                     focusable button (axe: nested-interactive). */}
-                <div className="flex-shrink-0 w-1 relative group">
+                <div className={`flex-shrink-0 relative group ${stacked ? 'h-1' : 'w-1'}`}>
                   <div
                     role="separator"
-                    aria-orientation="vertical"
+                    aria-orientation={stacked ? 'horizontal' : 'vertical'}
                     aria-label="Resize request pane"
-                    aria-valuemin={200}
-                    aria-valuenow={requestPaneWidth ?? leftPaneRef.current?.offsetWidth ?? 400}
+                    aria-valuemin={stacked ? 140 : 200}
+                    aria-valuenow={stacked
+                      ? ( requestPaneHeight ?? leftPaneRef.current?.offsetHeight ?? 300 )
+                      : ( requestPaneWidth ?? leftPaneRef.current?.offsetWidth ?? 400 )}
                     tabIndex={0}
-                    className="absolute inset-0 cursor-col-resize border-x border-surface-800 hover:border-blue-500 focus:border-blue-500 focus:outline-none transition-colors"
+                    className={`absolute inset-0 ${stacked ? 'cursor-row-resize border-y' : 'cursor-col-resize border-x'} border-surface-800 hover:border-blue-500 focus:border-blue-500 focus:outline-none transition-colors`}
                     onMouseDown={e => {
-                      dragging.current = 'request';
-                      dragStart.current = { x: e.clientX, w: leftPaneRef.current?.offsetWidth ?? requestPaneWidth ?? 400 };
-                      document.body.style.cursor = 'col-resize';
+                      if ( stacked ) {
+                        dragging.current = 'request-v';
+                        dragStart.current = { x: e.clientY, w: leftPaneRef.current?.offsetHeight ?? requestPaneHeight ?? 300 };
+                        document.body.style.cursor = 'row-resize';
+                      } else {
+                        dragging.current = 'request';
+                        dragStart.current = { x: e.clientX, w: leftPaneRef.current?.offsetWidth ?? requestPaneWidth ?? 400 };
+                        document.body.style.cursor = 'col-resize';
+                      }
                       document.body.style.userSelect = 'none';
                       e.preventDefault();
                     }}
                     onKeyDown={e => {
-                      if (e.key === 'ArrowLeft' || e.key === 'ArrowRight') {
-                        e.preventDefault();
-                        const step = e.key === 'ArrowLeft' ? -16 : 16;
+                      const keys = stacked ? ['ArrowUp', 'ArrowDown'] : ['ArrowLeft', 'ArrowRight'];
+                      if (!keys.includes(e.key)) return;
+                      e.preventDefault();
+                      const step = (e.key === 'ArrowLeft' || e.key === 'ArrowUp') ? -16 : 16;
+                      if (stacked) {
+                        const cur = leftPaneRef.current?.offsetHeight ?? requestPaneHeight ?? 300;
+                        setRequestPaneHeight(Math.max(140, Math.min(window.innerHeight - 220, cur + step)));
+                      } else {
                         const cur = leftPaneRef.current?.offsetWidth ?? requestPaneWidth ?? 400;
                         setRequestPaneWidth(Math.max(200, Math.min(window.innerWidth - 300, cur + step)));
                       }
@@ -980,19 +1005,19 @@ export default function App () {
                   <button
                     onClick={() => setResponseOpen( v => !v )}
                     title={responseOpen ? t( 'Collapse response' ) : t( 'Expand response' )}
-                    className="absolute top-1/2 -translate-y-1/2 left-1/2 -translate-x-1/2 w-4 h-8 flex items-center justify-center rounded opacity-0 group-hover:opacity-100 bg-surface-800 text-surface-400 hover:text-white transition-all text-xs z-10"
+                    className={`absolute top-1/2 -translate-y-1/2 left-1/2 -translate-x-1/2 flex items-center justify-center rounded opacity-0 group-hover:opacity-100 bg-surface-800 text-surface-400 hover:text-white transition-all text-xs z-10 ${stacked ? 'w-8 h-4' : 'w-4 h-8'}`}
                   >
-                    {responseOpen ? '›' : '‹'}
+                    {stacked ? ( responseOpen ? '⌄' : '⌃' ) : ( responseOpen ? '›' : '‹' )}
                   </button>
                 </div>
-                {/* Right pane: response viewer */}
+                {/* Response pane */}
                 {responseOpen && (
                   <div
                     ref={rightPaneRef}
                     tabIndex={-1}
                     onMouseDownCapture={() => setFocusedPane( 'response' )}
                     aria-label={t( 'Response pane' )}
-                    className={`flex-1 min-w-0 flex flex-col overflow-hidden outline-none ${focusedPane === 'response' ? 'ring-1 ring-inset ring-blue-500/30' : ''}`}
+                    className={`flex-1 min-w-0 min-h-0 flex flex-col overflow-hidden outline-none ${focusedPane === 'response' ? 'ring-1 ring-inset ring-blue-500/30' : ''}`}
                   >
                     <ErrorBoundary
                       resetKey={activeTabId}
