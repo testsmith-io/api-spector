@@ -130,6 +130,24 @@ body {
 .cm-editor  { height: 100%; }
 .cm-scroller { overflow: auto; }
 
+/* @uiw/react-codemirror wraps .cm-editor in a plain div with no height. With a
+   percentage-height editor (height="100%") that breaks the %-height chain, so
+   the editor grows to fit the script and never overflows (hence no scrollbar).
+   Make the wrapper fill the .script-editor box so the editor is bounded and the
+   .cm-scroller actually scrolls. */
+.script-editor > div { height: 100%; min-height: 0; }
+
+/* Then always show a visible vertical scrollbar: `overflow-y: scroll` reserves
+   the lane, and an explicit wider, higher-contrast track + thumb makes it
+   clearly visible (the global 6px transparent-track bar is nearly invisible).
+   Horizontal stays on-demand. Scoped to `.script-editor` so other editors keep
+   the subtle default. */
+.script-editor .cm-scroller { overflow-x: auto; overflow-y: scroll; }
+.script-editor .cm-scroller::-webkit-scrollbar { width: 12px; height: 12px; }
+.script-editor .cm-scroller::-webkit-scrollbar-track { background: var(--surface-900); }
+.script-editor .cm-scroller::-webkit-scrollbar-thumb { background: var(--surface-400); border-radius: 6px; border: 2px solid var(--surface-900); }
+.script-editor .cm-scroller::-webkit-scrollbar-thumb:hover { background: var(--surface-300); }
+
 /* ─── Light mode: re-map white to readable primary text ───────────────────── */
 /* In dark mode "text-white" means "foreground text". In light mode it becomes  */
 /* invisible (white-on-white). Override to the semantic primary text color.     */

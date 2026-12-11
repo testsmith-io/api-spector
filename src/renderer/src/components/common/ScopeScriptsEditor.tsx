@@ -57,10 +57,11 @@ export function ScopeScriptsEditor({ pre, post, onChange }: Props) {
           : t("Runs after each request in this scope, after the request's own post-request script. Use sp.test() for shared assertions.")}
       </div>
 
-      <div className="rounded border border-surface-700">
+      <div className="script-editor rounded border border-surface-700 h-[45vh]">
         <CodeMirror
+          key={scriptType}
           value={value}
-          height="45vh"
+          height="100%"
           theme={oneDark}
           extensions={[...extensions, ...cmLabel(t('Script editor'))]}
           onChange={handleChange}
