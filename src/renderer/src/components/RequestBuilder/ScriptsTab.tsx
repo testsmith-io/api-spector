@@ -102,8 +102,9 @@ export function ScriptsTab({ request, onChange }: Props) {
           {scriptType === 'gql'  && t('Runs before GraphQL schema introspection. Use sp.environment.set() or sp.collectionVariables.set() to inject auth headers or tokens.')}
         </div>
 
-        <div className="flex-1 rounded overflow-hidden border border-surface-700" style={{ minHeight: 160 }}>
+        <div className="script-editor flex-1 rounded overflow-hidden border border-surface-700" style={{ minHeight: 160 }}>
           <CodeMirror
+            key={scriptType}
             value={value}
             height="100%"
             theme={oneDark}
