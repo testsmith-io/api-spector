@@ -1,0 +1,54 @@
+name: Chocolatey Resubmit
+
+# Re-pack and re-push the Chocolatey package for an EXISTING GitHub release,
+# without rebuilding or re-releasing the app. Use it to ship a corrected package
+# (e.g. an install/uninstall script fix) for a version still in Chocolatey
+# moderation: pushing the same version replaces the pending submission. Run it
+# from the branch that contains the fix (normally main).
+on:
+  workflow_dispatch:
+    inputs:
+      version:
+        description: 'Released version to resubmit, no leading v (e.g. 0.9.30)'
+        required: true
+        type: string
+
+jobs:
+  resubmit:
+    name: Resubmit to Chocolatey
+    runs-on: windows-latest # choco is pre-installed on GitHub's Windows runners
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+
+      - name: Pack + push to Chocolatey
+        shell: pwsh
+        env:
+          CHOCO_API_KEY: ${{ secrets.CHOCO_API_KEY }}
+        run: |
+          if (-not $env:CHOCO_API_KEY) {
+            Write-Error 'CHOCO_API_KEY not set; cannot resubmit.'
+            exit 1
+          }
+
+          $version = '${{ inputs.version }}'.Trim().TrimStart('v')
+          $exe = "API-Spector-Setup-$version.exe"
+          $url = "https://github.com/testsmith-io/api-spector/releases/download/$version/$exe"
+
+          # Hash the already-released signed installer so the package's checksum
+          # matches exactly what users download from GitHub Releases (same binary
+          # as the original submission - only the package scripts change here).
+          Write-Host "Downloading $url"
+          Invoke-WebRequest $url -OutFile $exe
+          $sha = (Get-FileHash $exe -Algorithm SHA256).Hash.ToLower()
+          Write-Host "sha256 = $sha"
+
+          # Inject the checksum into the install script (the committed copy keeps
+          # the __CHECKSUM64__ placeholder; this edit is ephemeral to the checkout).
+          $script = 'packaging/chocolatey/tools/chocolateyinstall.ps1'
+          (Get-Content $script) -replace '__CHECKSUM64__', $sha | Set-Content $script
+
+          Push-Location packaging/chocolatey
+          choco pack api-spector.nuspec --version $version
+          # GitHub Actions masks the secret in logs; --api-key is safe here.
+          choco push "api-spector.$version.nupkg" --source https://push.chocolatey.org/ --api-key $env:CHOCO_API_KEY
+          Pop-Location

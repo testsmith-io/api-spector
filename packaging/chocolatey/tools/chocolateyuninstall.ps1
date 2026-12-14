@@ -1,11 +1,22 @@
 $ErrorActionPreference = 'Stop'
 
-# Run the NSIS uninstaller silently. Looks it up from the standard uninstall
-# registry key so this keeps working regardless of the per-user install path.
-$keys = Get-UninstallRegistryKey -SoftwareName 'API Spector*'
+[array]$keys = Get-UninstallRegistryKey -SoftwareName 'API Spector*'
 foreach ($key in $keys) {
-  if ($key.UninstallString) {
-    $exe = $key.UninstallString -replace '"', ''
-    Start-Process -FilePath $exe -ArgumentList '/S' -Wait
+  if (-not $key.UninstallString) { continue }
+
+  # Split the quoted exe path from any trailing args, then add /S.
+  if ($key.UninstallString -match '^\s*"([^"]+)"\s*(.*)$') {
+    $file = $Matches[1]
+    $existingArgs = $Matches[2].Trim()
+  } else {
+    $file = $key.UninstallString.Trim()
+    $existingArgs = ''
   }
+  $silentArgs = if ($existingArgs) { "$existingArgs /S" } else { '/S' }
+
+  Uninstall-ChocolateyPackage -PackageName 'api-spector' `
+    -FileType 'exe' `
+    -SilentArgs $silentArgs `
+    -File $file `
+    -ValidExitCodes @(0)
 }
