@@ -3,16 +3,17 @@
 
 import { useState, useEffect } from 'react';
 import { useStore } from '../../store';
-import type { DataSet, KeyValuePair } from '../../../../shared/types';
+import type { DataSet, KeyValuePair, AuthConfig } from '../../../../shared/types';
 import { findFolder } from '../../../../shared/folder-tree';
 import { DataSetEditor } from '../common/DataSetEditor';
 import { DocsEditor } from '../common/DocsEditor';
+import { AuthEditor, type AuthEditorPatch } from '../common/AuthEditor';
 import { KVTable } from '../RequestBuilder/KVTable';
 import { useAiAvailable, generateDocs, folderDocsContext } from '../../lib/ai';
 import { useT } from '../../i18n';
 
-// Folder counterpart of CollectionPanel: shows the folder's Documentation, Data
-// table, and Variables (auth/headers still live in the Settings modal).
+// Folder counterpart of CollectionPanel: shows the folder's Documentation, Auth,
+// Data table, and Variables. (Headers/scripts still live in the Settings modal.)
 
 export function FolderPanel() {
   const t = useT();
@@ -49,7 +50,14 @@ export function FolderPanel() {
   const cid = folderPanel.collectionId;
   const ds: DataSet = folder.dataSet ?? { columns: [], rows: [] };
   const iterCount = ds.rows.length;
+  const auth: AuthConfig = folder.auth ?? { type: 'none' };
   const activeTab = folderPanelTabs[folder.id] ?? 'documentation';
+
+  // Auth edits write straight to the store (like the panel's other tabs); the
+  // merged config is inherited by every request in the folder.
+  function patchAuth(patch: AuthEditorPatch) {
+    updateFolder(cid, folder!.id, { auth: { ...auth, ...patch } as AuthConfig });
+  }
 
   function setVars(rows: KeyValuePair[]) {
     setVarRows(rows);
@@ -95,6 +103,7 @@ export function FolderPanel() {
       <div className="flex border-b border-surface-800 px-6 flex-shrink-0">
         {([
           { id: 'documentation', label: 'Documentation', badge: folder.description?.trim() ? 1 : 0 },
+          { id: 'auth',          label: 'Auth',          badge: auth.type !== 'none' ? 1 : 0 },
           { id: 'data',          label: 'Data',          badge: Math.max(iterCount, 0) },
           { id: 'variables',     label: 'Variables',     badge: varRows.filter(r => r.key.trim()).length },
         ] as const).map(tab => (
@@ -121,6 +130,18 @@ export function FolderPanel() {
             onChange={v => updateFolder(cid, folder.id, { description: v })}
             aiAvailable={aiAvailable}
             onGenerate={() => generateDocs({ level: 'folder', name: folder.name, existing: folder.description, context: folderDocsContext(folder, col.requests) })}
+          />
+        )}
+
+        {activeTab === 'auth' && (
+          <AuthEditor
+            auth={auth}
+            onChange={patchAuth}
+            intro={
+              <p className="text-[11px] text-surface-500 leading-relaxed">
+                {t('Auth configured here is inherited by all requests in this folder unless the request overrides it with its own non-none auth type.')}
+              </p>
+            }
           />
         )}
 

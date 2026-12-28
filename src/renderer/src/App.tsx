@@ -7,6 +7,7 @@ import { findFolder } from '../../shared/folder-tree';
 import { mergeExampleIntoRequest } from '../../shared/request-collection';
 import { libNameFromPath } from '../../shared/libraries';
 import { useStore } from './store';
+import { STORAGE_KEYS } from './lib/storage-keys';
 import { useAutoSave } from './hooks/useAutoSave';
 import { useWorkspaceLoader } from './hooks/useWorkspaceLoader';
 import { CollectionTree } from './components/CollectionTree/CollectionTree';
@@ -44,6 +45,21 @@ const GitCiPipeline         = lazy(() => import('./components/GitPanel/GitPanel'
 const FlowsPanel            = lazy(() => import('./components/Flows/FlowsPanel').then(m => ({ default: m.FlowsPanel })));
 const FlowCanvas            = lazy(() => import('./components/Flows/FlowCanvas').then(m => ({ default: m.FlowCanvas })));
 const DocsGenerator         = lazy(() => import('./components/common/DocsGeneratorModal').then(m => ({ default: m.DocsGenerator })));
+
+// Warm the lazy chunk(s) each left-panel section needs. Called on hover/focus of
+// an activity-bar button (so the chunk is loading before the click lands) and,
+// as a fallback, for every section during idle after startup. import() is cached
+// by the bundler, so repeat calls are cheap no-ops. Collections isn't listed - it
+// is not lazy-loaded.
+const PANEL_PREFETCH: Record<string, () => void> = {
+  history:   () => { void import('./components/History/HistoryPanel'); },
+  flows:     () => { void import('./components/Flows/FlowsPanel'); void import('./components/Flows/FlowCanvas'); },
+  perf:      () => { void import('./components/Performance/PerformancePanel'); void import('./components/Performance/PerfPlansPanel'); },
+  contracts: () => { void import('./components/ContractPanel/ContractsOverview'); void import('./components/ContractPanel/ContractPanel'); },
+  mocks:     () => { void import('./components/MockPanel/MockPanel'); void import('./components/MockPanel/MockDetailPanel'); },
+  git:       () => { void import('./components/GitPanel/GitPanel'); void import('./components/GitPanel/GitDiffPane'); },
+};
+
 import { UpdateToast } from './components/common/UpdateToast';
 import { ProductTour } from './components/common/ProductTour';
 import { useT } from './i18n';
@@ -125,6 +141,7 @@ function IconPerf () {
 function ActivityBarBtn ( {
   active,
   onClick,
+  onPrefetch,
   title,
   badge,
   beta,
@@ -133,6 +150,8 @@ function ActivityBarBtn ( {
 }: {
   readonly active: boolean
   readonly onClick: () => void
+  /** Warm this section's lazy chunk on hover/focus, before the click lands. */
+  readonly onPrefetch?: () => void
   readonly title: string
   readonly badge?: number
   readonly beta?: boolean
@@ -144,6 +163,8 @@ function ActivityBarBtn ( {
     <div className="relative group/ab" data-tour={dataTour}>
       <button
         onClick={onClick}
+        onMouseEnter={onPrefetch}
+        onFocus={onPrefetch}
         aria-label={beta ? `${title} (${t( 'Beta' )})` : title}
         aria-pressed={active}
         className={`relative w-10 h-10 flex flex-col items-center justify-center rounded transition-colors ${active
@@ -211,6 +232,8 @@ const TabRow = React.memo( function TabRow ( {
   tabId, kind = 'request', method, name, isActive, onActivate, onClose, onContextMenu,
 }: TabRowProps ) {
   const t = useT();
+  // Close shortcut, platform-styled: ⌘W on macOS, Ctrl+W elsewhere.
+  const closeShortcut = window.electron.platform === 'darwin' ? '⌘W' : 'Ctrl+W';
   return (
     // Plain container so the activate + close buttons are siblings, not nested
     // interactives (screen readers announce both).
@@ -218,6 +241,10 @@ const TabRow = React.memo( function TabRow ( {
       onContextMenu={e => {
         e.preventDefault();
         onContextMenu( tabId, e.clientX, e.clientY );
+      }}
+      // Middle-click closes the tab (browser-style).
+      onAuxClick={e => {
+        if ( e.button === 1 ) { e.preventDefault(); onClose( tabId ); }
       }}
       className={`group flex items-center gap-1.5 pr-1 border-r border-surface-800 min-w-0 max-w-[200px] flex-shrink-0 transition-colors ${isActive
         ? 'bg-surface-900 border-b-2 border-b-blue-500 -mb-px'
@@ -247,7 +274,7 @@ const TabRow = React.memo( function TabRow ( {
         onClick={e => { e.stopPropagation(); onClose( tabId ); }}
         className="mr-2 opacity-0 group-hover:opacity-100 focus:opacity-100 shrink-0 text-surface-600 hover:text-white transition-all leading-none"
         aria-label={t( 'Close tab' )}
-        title={t( 'Close tab' )}
+        title={`${t( 'Close tab' )} (${closeShortcut})`}
       >
         ×
       </button>
@@ -313,7 +340,10 @@ export default function App () {
 
   const [sidebarOpen, setSidebarOpen] = useState( true );
   const [responseOpen, setResponseOpen] = useState( false );
-  const [sidebarWidth, setSidebarWidth] = useState( 256 );
+  const [sidebarWidth, setSidebarWidth] = useState( () => {
+    const n = Number( localStorage.getItem( STORAGE_KEYS.sidebarWidth ) );
+    return n >= 160 && n <= 520 ? n : 256;
+  } );
   const [requestPaneWidth, setRequestPaneWidth] = useState<number | null>( null );
   // Stacked layout ('bottom') sizes the request pane by height instead of width.
   const [requestPaneHeight, setRequestPaneHeight] = useState<number | null>( null );
@@ -347,6 +377,35 @@ export default function App () {
     return () => {
       window.removeEventListener( 'mousemove', onMouseMove );
       window.removeEventListener( 'mouseup', onMouseUp );
+    };
+  }, [] );
+
+  // Persist the sidebar width (per-machine) so it survives a restart. Debounced
+  // so a drag doesn't thrash localStorage.
+  useEffect( () => {
+    const id = setTimeout( () => {
+      try { localStorage.setItem( STORAGE_KEYS.sidebarWidth, String( sidebarWidth ) ); } catch { /* ignore */ }
+    }, 300 );
+    return () => clearTimeout( id );
+  }, [sidebarWidth] );
+
+  // Warm the lazy panel chunks during idle time after startup so the first open
+  // of History / Flows / Performance / Contracts / Mocks / Git mounts instantly
+  // instead of loading (and parsing) its chunk on click. React.lazy reuses the
+  // import cache, so prefetching here makes the later render resolve immediately.
+  useEffect( () => {
+    const warm = () => { for ( const fn of Object.values( PANEL_PREFETCH ) ) fn(); };
+    const w = window as Window & {
+      requestIdleCallback?: ( cb: () => void, opts?: { timeout: number } ) => number
+      cancelIdleCallback?: ( id: number ) => void
+    };
+    let idleId: number | undefined;
+    let timeoutId: ReturnType<typeof setTimeout> | undefined;
+    if ( w.requestIdleCallback ) idleId = w.requestIdleCallback( warm, { timeout: 3000 } );
+    else timeoutId = setTimeout( warm, 1500 );
+    return () => {
+      if ( idleId !== undefined ) w.cancelIdleCallback?.( idleId );
+      if ( timeoutId !== undefined ) clearTimeout( timeoutId );
     };
   }, [] );
 
@@ -478,6 +537,15 @@ export default function App () {
 
       const mod = e.metaKey || e.ctrlKey;
 
+      // Cmd/Ctrl+W closes the active tab. On macOS the app menu owns this
+      // accelerator and forwards it via IPC, so only handle it here off macOS
+      // (otherwise the tab would be closed twice).
+      if ( e.key === 'w' && mod && window.electron.platform !== 'darwin' ) {
+        e.preventDefault();
+        if ( activeTabId ) closeTab( activeTabId );
+        return;
+      }
+
       // Switch between OPEN request tabs
       // Ctrl+Tab / Ctrl+Shift+Tab cycle; Cmd/Ctrl+1..9 jump (9 = last).
       if ( tabs.length > 0 ) {
@@ -521,7 +589,19 @@ export default function App () {
     }
     window.addEventListener( 'keydown', handleKeyDown );
     return () => window.removeEventListener( 'keydown', handleKeyDown );
-  }, [setCommandPaletteOpen, requestSend, tabs, activeTabId, setActiveTabId, setFocusedPane, cycleSubTab, setResponseOpen] );
+  }, [setCommandPaletteOpen, requestSend, tabs, activeTabId, setActiveTabId, setFocusedPane, cycleSubTab, setResponseOpen, closeTab] );
+
+  // macOS: the app menu's Cmd+W arrives here as an IPC event (the native menu
+  // owns the accelerator). Read the active tab fresh so the listener can stay
+  // subscribed once.
+  useEffect( () => {
+    if ( window.electron.platform !== 'darwin' ) return;
+    window.electron.onCloseActiveTab( () => {
+      const id = useStore.getState().activeTabId;
+      if ( id ) useStore.getState().closeTab( id );
+    } );
+    return () => window.electron.offCloseActiveTab();
+  }, [] );
 
   // Keep light class in sync when OS preference changes (system theme)
   useEffect( () => {
@@ -587,6 +667,12 @@ export default function App () {
     } else {
       setSidebarTab( tab );
       setSidebarOpen( true );
+      // Opening Mocking with nothing selected: show the first mock's routes in
+      // the centre instead of leaving the request builder up.
+      if ( tab === 'mocks' && !useStore.getState().activeMockId ) {
+        const firstMock = Object.values( useStore.getState().mocks )[0];
+        if ( firstMock ) setActiveMockId( firstMock.data.id );
+      }
     }
   }
 
@@ -633,6 +719,7 @@ export default function App () {
             <ActivityBarBtn
               active={sidebarOpen && sidebarTab === 'history'}
               onClick={() => selectPanel( 'history' )}
+              onPrefetch={PANEL_PREFETCH.history}
               title={t( 'History' )}
               badge={historyCount}
               dataTour="history"
@@ -642,6 +729,7 @@ export default function App () {
             <ActivityBarBtn
               active={sidebarOpen && sidebarTab === 'flows'}
               onClick={() => selectPanel( 'flows' )}
+              onPrefetch={PANEL_PREFETCH.flows}
               title={t( 'Flows' )}
               dataTour="flows"
             >
@@ -651,6 +739,7 @@ export default function App () {
               <ActivityBarBtn
                 active={sidebarOpen && sidebarTab === 'perf'}
                 onClick={() => selectPanel( 'perf' )}
+                onPrefetch={PANEL_PREFETCH.perf}
                 title={t( 'Performance testing' )}
                 beta
                 dataTour="perf"
@@ -661,6 +750,7 @@ export default function App () {
             <ActivityBarBtn
               active={sidebarOpen && sidebarTab === 'contracts'}
               onClick={() => selectPanel( 'contracts' )}
+              onPrefetch={PANEL_PREFETCH.contracts}
               title={t( 'Contract testing' )}
               dataTour="contracts"
             >
@@ -669,6 +759,7 @@ export default function App () {
             <ActivityBarBtn
               active={sidebarOpen && sidebarTab === 'mocks'}
               onClick={() => selectPanel( 'mocks' )}
+              onPrefetch={PANEL_PREFETCH.mocks}
               title={t( 'Mock servers' )}
               dataTour="mocks"
             >
@@ -677,6 +768,7 @@ export default function App () {
             <ActivityBarBtn
               active={sidebarOpen && sidebarTab === 'git'}
               onClick={() => selectPanel( 'git' )}
+              onPrefetch={PANEL_PREFETCH.git}
               title={t( 'Git' )}
               dataTour="git"
             >
@@ -755,7 +847,7 @@ export default function App () {
                 aria-valuemax={520}
                 aria-valuenow={sidebarWidth}
                 tabIndex={0}
-                className="flex-shrink-0 w-1 cursor-col-resize border-r border-surface-800 hover:border-blue-500 focus:border-blue-500 focus:outline-none transition-colors"
+                className="flex-shrink-0 w-1 cursor-col-resize border-r border-surface-800 hover:bg-blue-500/50 focus:bg-blue-500/60 focus:outline-none transition-colors"
                 onMouseDown={e => {
                   dragging.current = 'sidebar';
                   dragStart.current = { x: e.clientX, w: sidebarWidth };
@@ -974,7 +1066,7 @@ export default function App () {
                       ? ( requestPaneHeight ?? leftPaneRef.current?.offsetHeight ?? 300 )
                       : ( requestPaneWidth ?? leftPaneRef.current?.offsetWidth ?? 400 )}
                     tabIndex={0}
-                    className={`absolute inset-0 ${stacked ? 'cursor-row-resize border-y' : 'cursor-col-resize border-x'} border-surface-800 hover:border-blue-500 focus:border-blue-500 focus:outline-none transition-colors`}
+                    className={`absolute inset-0 ${stacked ? 'cursor-row-resize border-y' : 'cursor-col-resize border-x'} border-surface-800 hover:bg-blue-500/50 focus:bg-blue-500/60 focus:outline-none transition-colors`}
                     onMouseDown={e => {
                       if ( stacked ) {
                         dragging.current = 'request-v';

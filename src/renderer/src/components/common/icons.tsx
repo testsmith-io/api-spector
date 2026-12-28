@@ -94,6 +94,21 @@ export function CopyIcon () {
     </svg>
   );
 }
+export function EyeIcon ( { className = 'w-3 h-3' }: { readonly className?: string } = {} ) {
+  return (
+    <svg className={className} fill="none" stroke="currentColor" strokeWidth={2} viewBox="0 0 24 24">
+      <path strokeLinecap="round" strokeLinejoin="round" d="M2.5 12S5.5 5.5 12 5.5 21.5 12 21.5 12 18.5 18.5 12 18.5 2.5 12 2.5 12z" />
+      <circle cx="12" cy="12" r="3" />
+    </svg>
+  );
+}
+export function EyeOffIcon ( { className = 'w-3 h-3' }: { readonly className?: string } = {} ) {
+  return (
+    <svg className={className} fill="none" stroke="currentColor" strokeWidth={2} viewBox="0 0 24 24">
+      <path strokeLinecap="round" strokeLinejoin="round" d="M3 3l18 18M10.6 10.6a3 3 0 004.2 4.2M9.9 5.6A9.3 9.3 0 0112 5.5c6.5 0 9.5 6.5 9.5 6.5a16 16 0 01-3.2 4.2M6.3 6.3A16 16 0 002.5 12S5.5 18.5 12 18.5a9 9 0 003.3-.6" />
+    </svg>
+  );
+}
 export function KeyIcon ( { className = 'w-3 h-3' }: { readonly className?: string } = {} ) {
   return (
     <svg className={className} fill="none" stroke="currentColor" strokeWidth={2} viewBox="0 0 24 24">

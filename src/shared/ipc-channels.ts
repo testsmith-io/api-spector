@@ -350,6 +350,8 @@ export const IPC = {
     updateMode: 'app:updateMode',
     /** Renderer asks the main process to quit and apply a downloaded update. */
     installUpdate: 'app:installUpdate',
+    /** Event (main->renderer): the macOS menu's Cmd+W; renderer closes the active tab. */
+    closeActiveTab: 'app:closeActiveTab',
     /** Main -> renderer auto-update events (packaged builds only). */
     onUpdateAvailable: 'app:updateAvailable',
     onUpdateProgress: 'app:updateProgress',

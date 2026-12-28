@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: MIT
 
 import React, { useMemo, lazy, Suspense } from 'react';
-import CodeMirror from '@uiw/react-codemirror';
+import CodeMirror, { EditorView } from '@uiw/react-codemirror';
 import { cmLabel } from '../../lib/cmA11y';
 import { oneDark } from '@codemirror/theme-one-dark';
 import type { ApiRequest, RequestBody } from '../../../../shared/types';
@@ -12,6 +12,8 @@ import { varCompletionExtension, varHoverTooltipExtension } from './atCompletion
 import { jsonWithComments, xmlWithComments, commentKeymap } from './commentKeymap';
 import { useVarSources } from '../../hooks/useVarSources';
 import { useVarValues } from '../../hooks/useVarValues';
+import { useStore } from '../../store';
+import { WrapToggle } from '../common/WrapToggle';
 import { useT } from '../../i18n';
 
 // GraphQL and SOAP editors are heavy, so they load on demand for those modes.
@@ -38,6 +40,8 @@ export function BodyTab({ request, onChange }: { readonly request: ApiRequest; r
     () => [varCompletionExtension(varNames, scopeOf), varHoverTooltipExtension(varValues)],
     [varNames, scopeOf, varValues],
   );
+  const wrap      = useStore(s => s.editorWrap);
+  const wrapExt   = wrap ? [EditorView.lineWrapping] : [];
 
   function setMode(m: BodyMode) {
     onChange({ body: { ...body, mode: m } });
@@ -77,7 +81,8 @@ export function BodyTab({ request, onChange }: { readonly request: ApiRequest; r
 
       {mode === 'json' && (
         <div className="rounded overflow-hidden border border-surface-700">
-          <div className="flex justify-end px-2 py-0.5 bg-surface-800/50 border-b border-surface-700">
+          <div className="flex justify-end items-center gap-3 px-2 py-0.5 bg-surface-800/50 border-b border-surface-700">
+            <WrapToggle />
             <button
               onClick={() => {
                 try { onChange({ body: { ...body, json: JSON.stringify(JSON.parse(body.json ?? ''), null, 2) } }); } catch { /* invalid json */ }
@@ -93,7 +98,7 @@ export function BodyTab({ request, onChange }: { readonly request: ApiRequest; r
             height="300px"
             maxHeight="50vh"
             theme={oneDark}
-            extensions={[jsonWithComments(), varExt, ...cmLabel(t('Request body'))]}
+            extensions={[jsonWithComments(), varExt, ...wrapExt, ...cmLabel(t('Request body'))]}
             onChange={val => onChange({ body: { ...body, json: val } })}
             basicSetup={{ lineNumbers: true, foldGutter: false, autocompletion: false }}
           />
@@ -123,12 +128,15 @@ export function BodyTab({ request, onChange }: { readonly request: ApiRequest; r
 
       {mode === 'raw' && (
         <div className="flex flex-col gap-1">
-          <input
-            value={body.rawContentType ?? 'text/plain'}
-            onChange={e => onChange({ body: { ...body, rawContentType: e.target.value } })}
-            placeholder="Content-Type"
-            className="text-xs bg-surface-800 border border-surface-700 rounded px-2 py-1 w-48 focus:outline-none focus:border-blue-500"
-          />
+          <div className="flex items-center justify-between gap-3">
+            <input
+              value={body.rawContentType ?? 'text/plain'}
+              onChange={e => onChange({ body: { ...body, rawContentType: e.target.value } })}
+              placeholder="Content-Type"
+              className="text-xs bg-surface-800 border border-surface-700 rounded px-2 py-1 w-48 focus:outline-none focus:border-blue-500"
+            />
+            <WrapToggle />
+          </div>
           <div className="rounded overflow-hidden border border-surface-700">
             <CodeMirror
               value={body.raw ?? ''}
@@ -137,7 +145,7 @@ export function BodyTab({ request, onChange }: { readonly request: ApiRequest; r
               theme={oneDark}
               // XML payloads get the XML language so Cmd/Ctrl+/ toggles <!-- -->
               // comments; anything else stays plain text with the same keymap.
-              extensions={[...(/xml/i.test(body.rawContentType ?? '') ? [xmlWithComments(), varExt] : [commentKeymap, varExt]), ...cmLabel(t('Request body'))]}
+              extensions={[...(/xml/i.test(body.rawContentType ?? '') ? [xmlWithComments(), varExt] : [commentKeymap, varExt]), ...wrapExt, ...cmLabel(t('Request body'))]}
               onChange={val => onChange({ body: { ...body, raw: val } })}
               basicSetup={{ lineNumbers: true, foldGutter: false, autocompletion: false }}
             />

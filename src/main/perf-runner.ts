@@ -65,7 +65,8 @@ export async function runPerfTest(
   let iterations = 0;
   let iterationsFailed = 0;
   let bytes = 0;
-  let activeVus = 0;
+  let activeVus = 0;   // iterations currently in flight (also caps the open model)
+  let liveWorkers = 0; // live virtual users in the closed (vus) model
   let peakVus = 0;
   let dropped = 0;
   // `stopped` is the internal wind-down signal, also set on normal completion to
@@ -127,7 +128,9 @@ export async function runPerfTest(
       elapsedMs,
       iterations,
       iterationsFailed,
-      activeVus,
+      // Closed model reports live virtual users; open model reports in-flight
+      // requests (there is no fixed "user" count for arrivals).
+      activeVus: schedule.executor === 'vus' ? liveWorkers : activeVus,
       targetNow: targetAt(schedule, elapsedMs / 1000),
       iterationsPerSec: elapsedMs > 0 ? (iterations / elapsedMs) * 1000 : 0,
       p95: percentile([...iterLat].sort((a, b) => a - b), 95),
@@ -148,12 +151,18 @@ export async function runPerfTest(
     const thinkMin = Math.max(0, schedule.thinkMinMs ?? 0);
     const thinkMax = Math.max(thinkMin, schedule.thinkMaxMs ?? 0);
     const worker = async (): Promise<void> => {
-      while (!stopped && Date.now() - start < totalMs) {
-        if (retire > 0) { retire -= 1; break; }
-        if (capReached()) break;
-        startedIters += 1;         // claim a slot synchronously, before awaiting
-        await runOne();
-        if (thinkMax > 0 && !stopped && !capReached()) await sleep(thinkMin + Math.random() * (thinkMax - thinkMin));
+      liveWorkers += 1;            // a live virtual user for as long as this loop runs
+      if (liveWorkers > peakVus) peakVus = liveWorkers;
+      try {
+        while (!stopped && Date.now() - start < totalMs) {
+          if (retire > 0) { retire -= 1; break; }
+          if (capReached()) break;
+          startedIters += 1;         // claim a slot synchronously, before awaiting
+          await runOne();
+          if (thinkMax > 0 && !stopped && !capReached()) await sleep(thinkMin + Math.random() * (thinkMax - thinkMin));
+        }
+      } finally {
+        liveWorkers -= 1;
       }
     };
     const reconcile = (): void => {

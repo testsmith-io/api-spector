@@ -15,4 +15,8 @@ export const STORAGE_KEYS = {
   ai:                 'apiSpector.ai',
   updateSkipped:      'apiSpectorUpdateSkipped',
   collapsedCollections: 'apiSpector.sidebar.collapsedCollections',
+  sidebarWidth:       'apiSpector.sidebar.width',
+  envListWidth:       'apiSpector.env.listWidth',
+  showRequestPath:    'apiSpector.sidebar.showRequestPath',
+  editorWrap:         'apiSpector.editorWrap',
 } as const;

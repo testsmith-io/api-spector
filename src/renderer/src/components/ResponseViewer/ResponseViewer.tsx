@@ -3,8 +3,9 @@
 
 import { useState, useEffect, useMemo, useRef, useId } from 'react';
 import { useStore } from '../../store';
-import CodeMirror from '@uiw/react-codemirror';
+import CodeMirror, { EditorView } from '@uiw/react-codemirror';
 import { cmLabel } from '../../lib/cmA11y';
+import { WrapToggle } from '../common/WrapToggle';
 import { json } from '@codemirror/lang-json';
 import { xml } from '@codemirror/lang-xml';
 import { oneDark } from '@codemirror/theme-one-dark';
@@ -240,6 +241,8 @@ export function ResponseViewer() {
   const [diffMode, setDiffMode] = useState(false);
   const [showMockModal, setShowMockModal] = useState(false);
   const [bodyView, setBodyView] = useState<'tree' | 'raw' | 'table'>('raw');
+  const wrap = useStore(s => s.editorWrap);
+  const wrapExt = wrap ? [EditorView.lineWrapping] : [];
 
   // jq filter over a JSON response body, run (wasm) in main, debounced; empty
   // shows the normal views. The expression lives on the tab (store) so it
@@ -625,6 +628,15 @@ export function ResponseViewer() {
                 </div>
               )}
 
+              {/* Wrap toggle - only applies to the RAW CodeMirror view, so it's
+                  visible only there. It stays in the layout (invisible) for
+                  tree/table so switching views doesn't reflow and resize the jq input. */}
+              {tab === 'body' && !response.streamed && (
+                <span className={`mr-1 ${bodyView === 'raw' ? '' : 'invisible'}`} aria-hidden={bodyView !== 'raw'}>
+                  <WrapToggle />
+                </span>
+              )}
+
               {/* Pin - always visible */}
               <Tooltip label={t('Pin this response to compare against later responses')} align="right" className="inline-flex shrink-0">
                 <button
@@ -754,7 +766,7 @@ export function ResponseViewer() {
             <CodeMirror
               value={jqResult ?? ''}
               theme={oneDark}
-              extensions={[json(), ...cmLabel(t('Filtered response'))]}
+              extensions={[json(), ...wrapExt, ...cmLabel(t('Filtered response'))]}
               readOnly
               basicSetup={{ lineNumbers: true, foldGutter: true }}
             />
@@ -778,7 +790,7 @@ export function ResponseViewer() {
           <CodeMirror
             value={displayBody}
             theme={oneDark}
-            extensions={[...(isJson ? [json()] : isXml ? [xml()] : []), ...cmLabel(t('Response body'))]}
+            extensions={[...(isJson ? [json()] : isXml ? [xml()] : []), ...wrapExt, ...cmLabel(t('Response body'))]}
             readOnly
             basicSetup={{ lineNumbers: true, foldGutter: true }}
           />

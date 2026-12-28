@@ -9,6 +9,7 @@ import React, { useState } from 'react';
 import type { Oauth2Auth, VarResolveContext } from '../../../../shared/types';
 import type { AuthEditorPatch } from './AuthEditor';
 import { VarInput } from './VarInput';
+import { CopyIcon, EyeIcon, EyeOffIcon } from './icons';
 import { useStore } from '../../store';
 import { useActiveEnvironment } from '../../hooks/useActiveEnvironment';
 import { useT } from '../../i18n';
@@ -38,6 +39,8 @@ export function Oauth2Form({ auth, onChange }: {
   const [status, setStatus] = useState<'idle' | 'fetching' | 'ok' | 'error'>('idle');
   const [error, setError] = useState('');
   const [refreshToken, setRefreshToken] = useState('');
+  const [showToken, setShowToken] = useState(false);
+  const [copied, setCopied] = useState(false);
   const [keychainOpen, setKeychainOpen] = useState(!!auth.oauth2ClientSecretRef);
 
   const flow = auth.oauth2Flow ?? 'client_credentials';
@@ -80,18 +83,22 @@ export function Oauth2Form({ auth, onChange }: {
     setRefreshToken(''); setStatus('idle'); setError('');
   }
 
-  const tokenPreview = (() => {
-    const tok = auth.oauth2CachedToken;
-    if (!tok) return null;
-    const preview = tok.length > 16 ? `${tok.slice(0, 6)}…${tok.slice(-6)}` : tok;
+  const cachedToken = auth.oauth2CachedToken ?? '';
+  const maskedToken = cachedToken.length > 16 ? `${cachedToken.slice(0, 6)}…${cachedToken.slice(-6)}` : cachedToken;
+  const tokenExpiryLabel = (() => {
     const expiry = auth.oauth2TokenExpiry;
-    let expiryLabel = '';
-    if (expiry) {
-      const secsLeft = Math.round((expiry - Date.now()) / 1000);
-      expiryLabel = secsLeft > 0 ? t(' (expires in :secs)', { secs: `${secsLeft}s` }) : t(' (EXPIRED)');
-    }
-    return `${preview}${expiryLabel}`;
+    if (!expiry) return '';
+    const secsLeft = Math.round((expiry - Date.now()) / 1000);
+    return secsLeft > 0 ? t(' (expires in :secs)', { secs: `${secsLeft}s` }) : t(' (EXPIRED)');
   })();
+
+  async function copyToken() {
+    try {
+      await navigator.clipboard.writeText(cachedToken);
+      setCopied(true);
+      setTimeout(() => setCopied(false), 1500);
+    } catch { /* clipboard unavailable */ }
+  }
 
   return (
     <div className="flex flex-col gap-2">
@@ -260,8 +267,28 @@ export function Oauth2Form({ auth, onChange }: {
         )}
       </div>
 
-      {tokenPreview && (
-        <p className="text-emerald-400 text-[10px] font-mono bg-surface-800 rounded px-2 py-1">{t('Token:')} {tokenPreview}</p>
+      {cachedToken && (
+        <div className="flex items-center gap-1.5 text-emerald-400 text-[10px] font-mono bg-surface-800 rounded px-2 py-1">
+          <span className="shrink-0">{t('Token:')}</span>
+          <span className="flex-1 break-all">{showToken ? cachedToken : maskedToken}{tokenExpiryLabel}</span>
+          <button
+            onClick={() => setShowToken(s => !s)}
+            className="shrink-0 text-surface-400 hover:text-white transition-colors"
+            title={showToken ? t('Hide token') : t('Show full token')}
+            aria-label={showToken ? t('Hide token') : t('Show full token')}
+            aria-pressed={showToken}
+          >
+            {showToken ? <EyeOffIcon className="w-3.5 h-3.5" /> : <EyeIcon className="w-3.5 h-3.5" />}
+          </button>
+          <button
+            onClick={copyToken}
+            className="shrink-0 text-surface-400 hover:text-white transition-colors"
+            title={t('Copy token')}
+            aria-label={t('Copy token')}
+          >
+            {copied ? <span className="text-emerald-400">✓</span> : <CopyIcon />}
+          </button>
+        </div>
       )}
       {status === 'error' && (
         <p className="text-red-400 text-[10px] bg-red-950/30 border border-red-800 rounded px-2 py-1">{error}</p>

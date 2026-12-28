@@ -187,6 +187,17 @@ export function RequestBuilder({ request }: Props) {
     if (synced.changed) update({ url: synced.url, params: synced.params });
   }
 
+  // Imported requests carry path placeholders ([id], {id}, :id) or a query string
+  // in the URL without matching Params rows (those are otherwise only built on
+  // paste/blur). Reconcile once when a request opens so its path params show up
+  // immediately instead of only after the user focuses and blurs the URL. It's a
+  // no-op for already-synced requests, so no churn on reopen.
+  useEffect(() => {
+    const synced = syncParamsFromUrl(request.url, request.params ?? []);
+    if (synced.changed) update({ url: synced.url, params: synced.params });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [request.id]);
+
   // Replay: history rows bump this counter to fire the same send pipeline as the
   // Send button. The ref skips the initial mount so we never auto-send.
   const sendSignal = useStore(s => s.sendSignal);
