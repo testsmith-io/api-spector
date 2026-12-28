@@ -35,6 +35,8 @@ export function WorkspaceSettingsModal({ onClose, initialTab }: { readonly onClo
   const setZoom  = useStore(s => s.setZoom);
   const responseLayout    = useStore(s => s.responseLayout);
   const setResponseLayout = useStore(s => s.setResponseLayout);
+  const showRequestPath    = useStore(s => s.showRequestPath);
+  const setShowRequestPath = useStore(s => s.setShowRequestPath);
   // Per-machine (localStorage), applied live - not part of the saved workspace.
   const defaultRequestTab    = useStore(s => s.defaultRequestTab);
   const setDefaultRequestTab = useStore(s => s.setDefaultRequestTab);
@@ -551,6 +553,31 @@ export function WorkspaceSettingsModal({ onClose, initialTab }: { readonly onClo
 
               <div className="flex flex-col gap-1">
                 <label className={labelCls}>
+                  {t('Request path')}
+                </label>
+                <div className="flex gap-1">
+                  {([
+                    { id: true,  label: t('Show') },
+                    { id: false, label: t('Hide') },
+                  ] as const).map(opt => (
+                    <button
+                      key={String(opt.id)}
+                      onClick={() => setShowRequestPath(opt.id)}
+                      className={`flex-1 py-1.5 text-xs rounded transition-colors ${
+                        showRequestPath === opt.id
+                          ? 'bg-blue-600 text-white'
+                          : 'bg-surface-800 hover:bg-surface-700 text-surface-300'
+                      }`}
+                    >
+                      {opt.label}
+                    </button>
+                  ))}
+                </div>
+                <p className="text-[10px] text-surface-500">{t('Show each request\'s path under its name in the sidebar.')}</p>
+              </div>
+
+              <div className="flex flex-col gap-1">
+                <label className={labelCls}>
                   {t('Interface size')}
                 </label>
                 <div className="flex items-center gap-2">
@@ -1007,7 +1034,7 @@ export function WorkspaceSettingsModal({ onClose, initialTab }: { readonly onClo
           )}
           <button
             onClick={save}
-            className="ml-auto px-4 py-1.5 bg-blue-600 hover:bg-blue-500 rounded text-xs font-medium transition-colors"
+            className="ml-auto px-4 py-1.5 bg-blue-600 hover:bg-blue-500 text-white rounded text-xs font-medium transition-colors"
           >
             {t('Save')}
           </button>

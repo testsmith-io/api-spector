@@ -1,8 +1,10 @@
 // Copyright (c) 2024-2026 Testsmith.io
 // SPDX-License-Identifier: MIT
 
-import React, { useState, useRef } from 'react';
+import React, { useState, useRef, useEffect } from 'react';
+import { v4 as uuidv4 } from 'uuid';
 import { useStore } from '../../store';
+import { STORAGE_KEYS } from '../../lib/storage-keys';
 import type { EnvVariable, Environment } from '../../../../shared/types';
 import { MasterKeyModal } from './MasterKeyModal';
 import { Modal } from '../common/Modal';
@@ -74,17 +76,32 @@ function getSourceMode(v: EnvVariable): SourceMode {
   return 'plain';
 }
 
+function clone(env: Environment): Environment {
+  return JSON.parse(JSON.stringify(env));
+}
+
 // Component
 
 export function EnvironmentEditor({ onClose }: { readonly onClose: () => void }) {
   const t = useT();
-  const environments         = useStore(s => s.environments);
+  const storeEnvs            = useStore(s => s.environments);
   const activeEnvironmentId  = useStore(s => s.activeEnvironmentId);
-  const updateEnvironment    = useStore(s => s.updateEnvironment);
   const setActiveEnvironment = useStore(s => s.setActiveEnvironment);
 
-  const [selectedId,   setSelectedId]   = useState<string>(
-    activeEnvironmentId ?? Object.keys(environments)[0] ?? ''
+  // All editing happens on this local draft (ordered). The store and disk are
+  // only touched by Save, so Cancel/Escape/✕ discard every change cleanly.
+  const [draft, setDraft] = useState<Environment[]>(() => Object.values(storeEnvs).map(e => clone(e.data)));
+
+  // What existed on disk when the modal opened (id -> data + relPath), so Save
+  // can tell new/changed/deleted apart and only rewrite files that changed.
+  const original = useRef({
+    order: Object.values(storeEnvs).map(e => e.data.id),
+    data:  Object.fromEntries(Object.values(storeEnvs).map(e => [e.data.id, clone(e.data)])) as Record<string, Environment>,
+    rel:   Object.fromEntries(Object.values(storeEnvs).map(e => [e.data.id, e.relPath])) as Record<string, string>,
+  });
+
+  const [selectedId, setSelectedId] = useState<string>(
+    (activeEnvironmentId && storeEnvs[activeEnvironmentId]) ? activeEnvironmentId : (draft[0]?.id ?? '')
   );
   // Pending plaintext input per row (cleared after encrypting)
   const [secretInputs, setSecretInputs] = useState<Record<number, string>>({});
@@ -93,21 +110,48 @@ export function EnvironmentEditor({ onClose }: { readonly onClose: () => void })
   // Show master key setup modal for a pending row
   const [pendingEncryptIdx, setPendingEncryptIdx] = useState<number | null>(null);
   const [nameError, setNameError] = useState<string | null>(null);
-  // Environments touched this modal session. Save persists all of them, not just
-  // the selected one; untouched environments are left alone so we never rewrite
-  // (or rename) a file the user didn't change.
-  const editedIds = useRef<Set<string>>(new Set());
+  // Environment id being dragged to reorder the list.
+  const [dragId, setDragId] = useState<string | null>(null);
+  // Width of the environments list panel (resizable so long names stay readable).
+  const [listWidth, setListWidth] = useState(() => {
+    const n = Number(localStorage.getItem(STORAGE_KEYS.envListWidth));
+    return n >= 150 && n <= 420 ? n : 176;
+  });
+  const resizing = useRef(false);
+  const resizeStart = useRef({ x: 0, w: 0 });
 
-  const deleteEnvironment    = useStore(s => s.deleteEnvironment);
-  const duplicateEnvironment = useStore(s => s.duplicateEnvironment);
   const { confirm, dialog: confirmDialog } = useConfirm();
 
-  const envList = Object.values(environments);
-  const env = selectedId ? environments[selectedId]?.data ?? null : null;
+  // Drag the divider to resize the list panel; clamp 150-420.
+  useEffect(() => {
+    function onMove(e: MouseEvent) {
+      if (!resizing.current) return;
+      setListWidth(Math.max(150, Math.min(420, resizeStart.current.w + (e.clientX - resizeStart.current.x))));
+    }
+    function onUp() {
+      if (!resizing.current) return;
+      resizing.current = false;
+      document.body.style.cursor = '';
+      document.body.style.userSelect = '';
+    }
+    window.addEventListener('mousemove', onMove);
+    window.addEventListener('mouseup', onUp);
+    return () => { window.removeEventListener('mousemove', onMove); window.removeEventListener('mouseup', onUp); };
+  }, []);
+
+  // Persist the panel width (per-machine), debounced so a drag doesn't thrash.
+  useEffect(() => {
+    const id = setTimeout(() => {
+      try { localStorage.setItem(STORAGE_KEYS.envListWidth, String(listWidth)); } catch { /* ignore */ }
+    }, 300);
+    return () => clearTimeout(id);
+  }, [listWidth]);
+
+  const env = selectedId ? draft.find(e => e.id === selectedId) ?? null : null;
 
   // Inheritance summary for the selected environment: which parents its
   // extends chain resolves through, and how many variables come from them.
-  const allEnvDatas = envList.map(e => e.data);
+  const allEnvDatas = draft;
   let inheritSummary: string | null = null;
   if (env?.extends) {
     const parentNames: string[] = [];
@@ -158,65 +202,77 @@ export function EnvironmentEditor({ onClose }: { readonly onClose: () => void })
     }
   }
 
-  function handleDelete(id: string) {
-    const name = environments[id]?.data.name ?? '';
-    confirm(t('Delete environment ":name"?', { name }), () => {
-      deleteEnvironment(id);
-      setSelectedId(Object.keys(environments).find(k => k !== id) ?? '');
-    });
+  // Draft mutators - everything edits local state only.
+
+  function setEnv(id: string, data: Environment) {
+    setDraft(d => d.map(e => e.id === id ? data : e));
+  }
+
+  function handleAdd() {
+    const envName = uniqueName('New Environment', draft.map(e => e.name));
+    const newEnv: Environment = { version: '1.0', id: uuidv4(), name: envName, variables: [] };
+    setDraft(d => [...d, newEnv]);
+    setSelectedId(newEnv.id);
+    setSecretInputs({});
+    setNameError(null);
   }
 
   function handleDuplicate(id: string) {
-    duplicateEnvironment(id);
-    // Select the duplicate - it's the most recently added environment.
-    const next = Object.keys(useStore.getState().environments).at(-1);
-    if (next) { editedIds.current.add(next); setSelectedId(next); }
+    const src = draft.find(e => e.id === id);
+    if (!src) return;
+    const dup: Environment = { ...clone(src), id: uuidv4(), name: uniqueName(src.name + ' (copy)', draft.map(e => e.name)) };
+    setDraft(d => {
+      const i = d.findIndex(e => e.id === id);
+      const next = [...d];
+      next.splice(i < 0 ? d.length : i + 1, 0, dup);
+      return next;
+    });
+    setSelectedId(dup.id);
   }
 
-  // Import a Postman environment export (.json) as a new environment: unique its
-  // name, write it to disk, register it in the workspace, select it.
+  function handleDelete(id: string) {
+    const name = draft.find(e => e.id === id)?.name ?? '';
+    confirm(t('Delete environment ":name"?', { name }), () => {
+      setDraft(d => {
+        const next = d.filter(e => e.id !== id);
+        if (selectedId === id) {
+          const i = d.findIndex(e => e.id === id);
+          setSelectedId(next[i]?.id ?? next[i - 1]?.id ?? next[0]?.id ?? '');
+        }
+        return next;
+      });
+    });
+  }
+
+  // Import a Postman environment export (.json) into the draft as a new
+  // environment; nothing is written until Save.
   async function importFromPostman() {
     const imported = await electron.importPostmanEnvironment();
     if (!imported) return;
-    const existingNames = Object.values(useStore.getState().environments).map(e => e.data.name);
-    const finalEnv = { ...imported, name: uniqueName(imported.name || t('Imported Environment'), existingNames) };
-    const relPath = envRelPath(finalEnv.name, finalEnv.id);
-    await electron.saveEnvironment(relPath, finalEnv);
-    useStore.setState(s => {
-      s.environments[finalEnv.id] = { relPath, data: finalEnv };
-      if (!s.activeEnvironmentId) s.activeEnvironmentId = finalEnv.id;
-      if (s.workspace && !s.workspace.environments.includes(relPath)) {
-        s.workspace.environments = [...s.workspace.environments, relPath];
-      }
-      return s;
-    });
-    const ws = useStore.getState().workspace;
-    if (ws) await electron.saveWorkspace(ws);
+    const finalEnv: Environment = {
+      ...imported,
+      id: imported.id || uuidv4(),
+      name: uniqueName(imported.name || t('Imported Environment'), draft.map(e => e.name)),
+    };
+    setDraft(d => [...d, finalEnv]);
     setSelectedId(finalEnv.id);
-  }
-
-  // Every mutation goes through here so the environment is updated in the store
-  // and flagged for the next Save.
-  function applyEnv(id: string, data: Environment) {
-    editedIds.current.add(id);
-    updateEnvironment(id, data);
   }
 
   function updateVar(idx: number, patch: Partial<EnvVariable>) {
     if (!env) return;
     const vars = env.variables.map((v, i) => i === idx ? { ...v, ...patch } : v);
-    applyEnv(env.id, { ...env, variables: vars });
+    setEnv(env.id, { ...env, variables: vars });
   }
 
   function addVar() {
     if (!env) return;
     const newVar: EnvVariable = { key: '', value: '', enabled: true };
-    applyEnv(env.id, { ...env, variables: [...env.variables, newVar] });
+    setEnv(env.id, { ...env, variables: [...env.variables, newVar] });
   }
 
   function removeVar(idx: number) {
     if (!env) return;
-    applyEnv(env.id, { ...env, variables: env.variables.filter((_, i) => i !== idx) });
+    setEnv(env.id, { ...env, variables: env.variables.filter((_, i) => i !== idx) });
   }
 
   function cycleSource(idx: number) {
@@ -269,52 +325,55 @@ export function EnvironmentEditor({ onClose }: { readonly onClose: () => void })
 
   function selectEnv(id: string) {
     setSelectedId(id);
-    setActiveEnvironment(id);
     setSecretInputs({});
     setNameError(null);
   }
 
-  // Persist one environment to disk. A rename moves the file (name derives the
-  // filename) and updates the workspace manifest. Reads latest data from store.
-  async function persistEnv(envId: string): Promise<void> {
-    const entry = useStore.getState().environments[envId];
-    if (!entry) return;
-    const data = entry.data;
-    const currentRelPath = entry.relPath ?? `environments/${data.id}.env.json`;
-    const newRelPath = envRelPath(data.name, data.id);
-
-    // Update store and workspace if the path changed (name was renamed).
-    if (newRelPath !== currentRelPath) {
-      useStore.setState(state => ({
-        environments: {
-          ...state.environments,
-          [data.id]: { ...state.environments[data.id], relPath: newRelPath },
-        },
-        workspace: state.workspace ? {
-          ...state.workspace,
-          environments: state.workspace.environments.map(p => p === currentRelPath ? newRelPath : p),
-        } : state.workspace,
-      }));
-      const ws = useStore.getState().workspace;
-      if (ws) await electron.saveWorkspace(ws);
-    }
-
-    await electron.saveEnvironment(newRelPath, data);
+  // Reorder (drag to drop, or the up/down buttons). Order only lives in the
+  // draft until Save writes it to the workspace manifest.
+  function reorder(srcId: string, dstId: string) {
+    if (srcId === dstId) return;
+    setDraft(d => {
+      const from = d.findIndex(e => e.id === srcId);
+      const to   = d.findIndex(e => e.id === dstId);
+      if (from < 0 || to < 0) return d;
+      const next = [...d];
+      const [moved] = next.splice(from, 1);
+      next.splice(to, 0, moved);
+      return next;
+    });
   }
 
-  // Save every environment touched this session. Returns false if a name
-  // collision blocks the save, so the caller keeps the modal open.
-  async function saveAll(): Promise<boolean> {
-    const all = Object.values(useStore.getState().environments).map(x => x.data);
+  function moveBy(idx: number, dir: -1 | 1) {
+    setDraft(d => {
+      const to = idx + dir;
+      if (to < 0 || to >= d.length) return d;
+      const next = [...d];
+      [next[idx], next[to]] = [next[to], next[idx]];
+      return next;
+    });
+  }
 
+  // Path an environment is written to: keep its existing file when the name is
+  // unchanged (no churn/orphan), otherwise derive a fresh name-based path.
+  function relFor(e: Environment): string {
+    const origData = original.current.data[e.id];
+    const origRel  = original.current.rel[e.id];
+    if (origRel && origData && origData.name === e.name) return origRel;
+    return envRelPath(e.name, e.id);
+  }
+
+  // Commit the whole draft to the store + disk. Returns false if a name clash
+  // blocks the save, so the caller keeps the modal open.
+  async function saveAll(): Promise<boolean> {
     // Environment names must be unique (the file name and `extends` references
     // key off the name). Block the save and point at the first clash.
     const byName = new Map<string, number>();
-    for (const e of all) {
+    for (const e of draft) {
       const key = e.name.trim().toLowerCase();
       byName.set(key, (byName.get(key) ?? 0) + 1);
     }
-    const clash = all.find(e => (byName.get(e.name.trim().toLowerCase()) ?? 0) > 1);
+    const clash = draft.find(e => (byName.get(e.name.trim().toLowerCase()) ?? 0) > 1);
     if (clash) {
       setSelectedId(clash.id);
       setNameError(t('":name" already exists', { name: clash.name.trim() }));
@@ -322,10 +381,47 @@ export function EnvironmentEditor({ onClose }: { readonly onClose: () => void })
     }
     setNameError(null);
 
-    const live = useStore.getState().environments;
-    const ids = [...editedIds.current].filter(id => live[id]);
-    for (const id of ids) await persistEnv(id);
-    editedIds.current.clear();
+    const draftIds = new Set(draft.map(e => e.id));
+
+    // Delete files for environments that existed on open but are gone now.
+    for (const id of original.current.order) {
+      if (!draftIds.has(id)) {
+        const rel = original.current.rel[id];
+        if (rel) await electron.deleteWorkspaceFile(rel);
+      }
+    }
+
+    // Write only new or changed environment files.
+    for (const e of draft) {
+      const origData = original.current.data[e.id];
+      if (!origData || JSON.stringify(origData) !== JSON.stringify(e)) {
+        await electron.saveEnvironment(relFor(e), e);
+      }
+    }
+
+    // Rebuild the store record in draft order and sync the workspace manifest.
+    const orderedRel = draft.map(relFor);
+    useStore.setState(s => {
+      const rec: typeof s.environments = {};
+      draft.forEach((e, i) => { rec[e.id] = { relPath: orderedRel[i], data: clone(e) }; });
+      s.environments = rec;
+      if (s.workspace) s.workspace.environments = orderedRel;
+      if (s.activeEnvironmentId && !rec[s.activeEnvironmentId]) s.activeEnvironmentId = null;
+      return s;
+    });
+
+    // The selected environment becomes active (committed here, not on select).
+    if (selectedId && draftIds.has(selectedId)) setActiveEnvironment(selectedId);
+
+    const ws = useStore.getState().workspace;
+    if (ws) await electron.saveWorkspace(ws);
+
+    // Fold the just-saved state into the baseline so a second Save is a no-op.
+    original.current = {
+      order: draft.map(e => e.id),
+      data:  Object.fromEntries(draft.map(e => [e.id, clone(e)])),
+      rel:   Object.fromEntries(draft.map((e, i) => [e.id, orderedRel[i]])),
+    };
     return true;
   }
 
@@ -349,17 +445,22 @@ export function EnvironmentEditor({ onClose }: { readonly onClose: () => void })
         panelClassName="bg-surface-900 border border-surface-800 rounded-lg shadow-2xl flex w-[900px] max-w-[90vw] h-[600px] max-h-[85vh]"
       >
           {/* Sidebar */}
-          <div className="w-44 border-r border-surface-800 flex flex-col flex-shrink-0">
+          <div style={{ width: listWidth }} className="flex flex-col flex-shrink-0 overflow-hidden">
             <div className="px-3 py-2 text-xs font-semibold text-surface-400 uppercase tracking-wider border-b border-surface-800">
               {t('Environments')}
             </div>
             <div className="flex-1 overflow-y-auto py-1">
-              {envList.map(({ data: e }) => (
+              {draft.map((e, i) => (
                 <div
                   key={e.id}
-                  className={`group flex items-center pr-1 transition-colors ${
+                  draggable
+                  onDragStart={() => setDragId(e.id)}
+                  onDragOver={ev => { if (dragId && dragId !== e.id) ev.preventDefault(); }}
+                  onDrop={() => { if (dragId) reorder(dragId, e.id); setDragId(null); }}
+                  onDragEnd={() => setDragId(null)}
+                  className={`group flex items-center pr-1 transition-colors cursor-grab ${
                     selectedId === e.id ? 'bg-surface-800' : 'hover:bg-surface-800'
-                  }`}
+                  } ${dragId === e.id ? 'opacity-50' : ''}`}
                 >
                   <button
                     onClick={() => selectEnv(e.id)}
@@ -369,6 +470,20 @@ export function EnvironmentEditor({ onClose }: { readonly onClose: () => void })
                   >
                     {e.name}
                   </button>
+                  <button
+                    onClick={() => moveBy(i, -1)}
+                    disabled={i === 0}
+                    className="opacity-0 group-hover:opacity-100 disabled:opacity-20 text-surface-400 hover:text-white transition-all px-0.5 text-[10px] leading-none shrink-0"
+                    title={t('Move up')}
+                    aria-label={t('Move up')}
+                  >▲</button>
+                  <button
+                    onClick={() => moveBy(i, 1)}
+                    disabled={i === draft.length - 1}
+                    className="opacity-0 group-hover:opacity-100 disabled:opacity-20 text-surface-400 hover:text-white transition-all px-0.5 text-[10px] leading-none shrink-0"
+                    title={t('Move down')}
+                    aria-label={t('Move down')}
+                  >▼</button>
                   <button
                     onClick={() => handleDuplicate(e.id)}
                     className="opacity-0 group-hover:opacity-100 text-surface-400 hover:text-white transition-all px-1 text-xs leading-none shrink-0"
@@ -383,12 +498,7 @@ export function EnvironmentEditor({ onClose }: { readonly onClose: () => void })
               ))}
             </div>
             <button
-              onClick={() => {
-                useStore.getState().addEnvironment();
-                const newId = Object.keys(useStore.getState().environments).at(-1) ?? '';
-                if (newId) editedIds.current.add(newId);
-                selectEnv(newId);
-              }}
+              onClick={handleAdd}
               className="px-3 py-2 text-xs text-surface-400 hover:text-white border-t border-surface-800 transition-colors text-left"
             >
               {t('+ Add environment')}
@@ -401,6 +511,26 @@ export function EnvironmentEditor({ onClose }: { readonly onClose: () => void })
             </button>
           </div>
 
+          {/* Resize divider for the list panel */}
+          <div
+            role="separator"
+            aria-orientation="vertical"
+            aria-label={t('Resize environment list')}
+            tabIndex={0}
+            onMouseDown={e => {
+              resizing.current = true;
+              resizeStart.current = { x: e.clientX, w: listWidth };
+              document.body.style.cursor = 'col-resize';
+              document.body.style.userSelect = 'none';
+            }}
+            onKeyDown={e => {
+              const step = e.shiftKey ? 24 : 8;
+              if (e.key === 'ArrowLeft')  { e.preventDefault(); setListWidth(w => Math.max(150, w - step)); }
+              if (e.key === 'ArrowRight') { e.preventDefault(); setListWidth(w => Math.min(420, w + step)); }
+            }}
+            className="w-1 cursor-col-resize flex-shrink-0 border-r border-surface-800 hover:bg-blue-500/50 focus:bg-blue-500/60 focus:outline-none transition-colors"
+          />
+
           {/* Main editor */}
           {env ? (
             <div className="flex-1 flex flex-col min-w-0">
@@ -409,7 +539,7 @@ export function EnvironmentEditor({ onClose }: { readonly onClose: () => void })
                 <div className="flex items-center gap-3">
                   <input
                     value={env.name}
-                    onChange={e => { applyEnv(env.id, { ...env, name: e.target.value }); setNameError(null); }}
+                    onChange={e => { setEnv(env.id, { ...env, name: e.target.value }); setNameError(null); }}
                     className={`flex-1 bg-surface-800 rounded px-2 py-1 text-sm font-semibold focus:outline-none focus:ring-1 ${
                       nameError ? 'ring-1 ring-red-500 focus:ring-red-500' : 'focus:ring-blue-500'
                     }`}
@@ -426,13 +556,13 @@ export function EnvironmentEditor({ onClose }: { readonly onClose: () => void })
                   </label>
                   <select
                     value={env.extends ?? ''}
-                    onChange={e => applyEnv(env.id, { ...env, extends: e.target.value || undefined })}
+                    onChange={e => setEnv(env.id, { ...env, extends: e.target.value || undefined })}
                     className="bg-surface-800 border border-surface-700 rounded px-2 py-1 text-xs focus:outline-none focus:border-blue-500"
                   >
                     <option value="">{t('(none)')}</option>
-                    {envList
-                      .filter(({ data: other }) => other.id !== env.id)
-                      .map(({ data: other }) => (
+                    {draft
+                      .filter(other => other.id !== env.id)
+                      .map(other => (
                         <option key={other.id} value={other.name}>{other.name}</option>
                       ))}
                   </select>
@@ -557,6 +687,7 @@ export function EnvironmentEditor({ onClose }: { readonly onClose: () => void })
                                 <MoveVariableMenu
                                   from={{ kind: 'environment', environmentId: env.id }}
                                   name={v.key.trim()}
+                                  onMoved={() => removeVar(idx)}
                                   buttonClassName="text-[9px] uppercase tracking-wider text-surface-500 hover:text-blue-400 border border-surface-700 hover:border-blue-500/40 rounded px-1 py-px opacity-0 group-hover:opacity-100 transition-all"
                                 />
                               )}
@@ -674,7 +805,7 @@ export function EnvironmentEditor({ onClose }: { readonly onClose: () => void })
             <div className="flex-1 flex flex-col items-center justify-center gap-3 text-surface-400 text-xs">
               <p>{t('No environment selected.')}</p>
               <button
-                onClick={() => { useStore.getState().addEnvironment(); const id = Object.keys(useStore.getState().environments).at(-1) ?? ''; if (id) editedIds.current.add(id); selectEnv(id); }}
+                onClick={handleAdd}
                 className="text-blue-400 hover:text-blue-300"
               >
                 {t('+ Create environment')}

@@ -23,6 +23,7 @@ import { closeAllGrpcConnections } from './ipc/grpc-handler';
 import { checkForUpdate }          from './update-check';
 import { initAutoUpdater, installUpdate, updateMode } from './auto-updater';
 import { stopAll } from './mock-server';
+import { loadWindowState, trackWindowState } from './window-state';
 
 // Deep links (spector://). An "Open in API Spector" button links to
 // spector://open-from-git?url=<public repo url>, which opens that repo. Public repos only.
@@ -173,9 +174,11 @@ function createWindow(): void {
     app.dock.setIcon(appIcon);
   }
 
+  const saved = loadWindowState();
   const win = new BrowserWindow({
-    width: 1440,
-    height: 900,
+    width: saved.width,
+    height: saved.height,
+    ...(saved.x !== undefined && saved.y !== undefined ? { x: saved.x, y: saved.y } : {}),
     minWidth: 900,
     minHeight: 600,
     titleBarStyle: 'hiddenInset',
@@ -189,6 +192,8 @@ function createWindow(): void {
       sandbox: false,
     },
   });
+  if (saved.maximized) win.maximize();
+  trackWindowState(win);
 
   if (process.env['ELECTRON_RENDERER_URL']) {
     win.loadURL(process.env['ELECTRON_RENDERER_URL']);
@@ -225,6 +230,30 @@ function createWindow(): void {
   });
 }
 
+// macOS keeps a native menu bar (standard edit/view shortcuts live there), so we
+// build our own and remap Cmd+W to "Close Tab" (forwarded to the renderer);
+// Shift+Cmd+W still closes the window. Windows/Linux have no menu, so the
+// renderer handles Ctrl+W directly.
+function buildAppMenu(): Menu {
+  const sendCloseTab = () => BrowserWindow.getFocusedWindow()?.webContents.send(IPC.app.closeActiveTab);
+  const template: Electron.MenuItemConstructorOptions[] = [
+    { role: 'appMenu' },
+    { role: 'editMenu' },
+    { role: 'viewMenu' },
+    {
+      label: 'Window',
+      submenu: [
+        { label: 'Close Tab', accelerator: 'CmdOrCtrl+W', click: sendCloseTab },
+        { role: 'minimize' },
+        { role: 'zoom' },
+        { type: 'separator' },
+        { label: 'Close Window', accelerator: 'Shift+CmdOrCtrl+W', role: 'close' },
+      ],
+    },
+  ];
+  return Menu.buildFromTemplate(template);
+}
+
 // Register spector:// as this app's protocol handler. On Windows during dev the
 // launcher is electron.exe, so the app path must be passed explicitly.
 if (process.defaultApp && process.argv.length >= 2) {
@@ -256,7 +285,8 @@ app.on('open-url', (event, url) => {
 });
 
 app.whenReady().then(async () => {
-  if (process.platform !== 'darwin') Menu.setApplicationMenu(null);
+  if (process.platform === 'darwin') Menu.setApplicationMenu(buildAppMenu());
+  else Menu.setApplicationMenu(null);
   await initSecretStore(app.getPath('userData'));
   registerAllHandlers(ipcMain, {
     getRecordWebContents: () => BrowserWindow.getAllWindows()[0]?.webContents ?? null,

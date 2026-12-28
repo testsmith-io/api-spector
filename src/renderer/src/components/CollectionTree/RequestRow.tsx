@@ -115,6 +115,7 @@ function RequestRowImpl({
   const { toast, show } = useToast();
   const addSecurityTests = useStore(s => s.addSecurityTests);
   const openWorkspaceSettings = useStore(s => s.openWorkspaceSettings);
+  const showRequestPath = useStore(s => s.showRequestPath);
   const [showCloudRequired, setShowCloudRequired] = useState(false);
   const [showShare, setShowShare] = useState(false);
 
@@ -151,6 +152,12 @@ function RequestRowImpl({
     onClick: () => onSetHookType(hookType === ht ? undefined : ht),
   }));
 
+  // When no second line renders (path hidden, no tags, not renaming) the row is
+  // a single line, so it can sit tighter and centered.
+  const reqPath = requestPath(url);
+  const showPath = showRequestPath && !!reqPath && reqPath !== name;
+  const compactRow = !showPath && tags.length === 0 && !addingTag && !renaming;
+
   return (
     <div className="relative">
       <div
@@ -162,7 +169,9 @@ function RequestRowImpl({
         aria-label={`${protocol && protocol !== 'http' ? protocol.toUpperCase() : method} ${name}`}
         aria-current={isActive && !exampleActive ? 'true' : undefined}
         onKeyDown={e => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); handleRowClick(e as unknown as React.MouseEvent); } }}
-        className={`group relative flex items-start gap-1.5 py-1 pr-1 rounded-sm cursor-pointer transition-colors outline-none focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-blue-400 ${
+        className={`group relative flex gap-1.5 pr-1 rounded-sm cursor-pointer transition-colors outline-none focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-blue-400 ${
+          compactRow ? 'items-center py-0.5' : 'items-start py-1'
+        } ${
           disabled ? 'opacity-40' : ''
         } ${
           selected ? 'bg-blue-950/40 ring-1 ring-inset ring-blue-500' :
@@ -202,7 +211,7 @@ function RequestRowImpl({
 
         {/* Col 1 - fixed-width chevron slot, kept even with no examples so
             method and name never shift. */}
-        <span className="shrink-0 w-4 flex items-center justify-center mt-0.5">
+        <span className={`shrink-0 w-4 flex items-center justify-center ${compactRow ? '' : 'mt-0.5'}`}>
           {examples.length > 0 && (
             <button
               onClick={e => { e.stopPropagation(); setExamplesOpen(o => !o); }}
@@ -216,7 +225,7 @@ function RequestRowImpl({
 
         {/* Col 2 - HTTP method / protocol, fixed-width so names start at the
             same x regardless of method. */}
-        <span className="shrink-0 w-10 flex items-center mt-0.5">
+        <span className={`shrink-0 w-10 flex items-center ${compactRow ? '' : 'mt-0.5'}`}>
           {protocol === 'soap' ? (
             <span className="text-[9px] font-bold px-1 py-0.5 rounded bg-amber-700/80 text-amber-50" title={t('SOAP request')}>SOAP</span>
           ) : protocol === 'websocket' ? (
@@ -272,12 +281,9 @@ function RequestRowImpl({
               </span>
             </div>
           )}
-          {(() => {
-            const path = requestPath(url);
-            return path && path !== name ? (
-              <span className="block text-[10px] text-surface-500 font-mono truncate leading-tight" title={url}>{path}</span>
-            ) : null;
-          })()}
+          {showPath && (
+            <span className="block text-[10px] text-surface-500 font-mono truncate leading-tight" title={url}>{reqPath}</span>
+          )}
           {(tags.length > 0 || addingTag) && (
             <TagChips
               tags={tags}

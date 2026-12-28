@@ -36,6 +36,11 @@ async function resolveClientSecret(auth: Oauth2Auth, vars: Record<string, string
   return interpolate(secret, vars);
 }
 
+// The one-shot localhost redirect server for the in-flight browser flow. Kept so
+// a new flow (or an abandoned previous one) can release the port instead of
+// leaking it until the 5-min timeout - which used to force an app restart.
+let activeRedirectServer: ReturnType<typeof createServer> | null = null;
+
 // Browser-redirect flows (authorization_code, implicit): open the system browser
 // and run a one-shot localhost redirect server (implicit relays its fragment token via a tiny page).
 async function browserFlow(
@@ -60,7 +65,21 @@ async function browserFlow(
   const scopes = interpolate(auth.oauth2Scopes ?? '', vars).trim();
   if (scopes) authUrlFull.searchParams.set('scope', scopes);
 
+  // A previous flow the user abandoned (closed the browser without finishing)
+  // keeps its server listening until the 5-min timeout, holding the port. Close
+  // it first so this attempt doesn't fail with EADDRINUSE.
+  if (activeRedirectServer) {
+    const stale = activeRedirectServer;
+    activeRedirectServer = null;
+    await Promise.race([
+      new Promise<void>(res => stale.close(() => res())),
+      new Promise<void>(res => setTimeout(res, 1500)),
+    ]);
+  }
+
   const captured = await new Promise<Record<string, string>>((resolve, reject) => {
+    let timer: ReturnType<typeof setTimeout> | undefined;
+
     const server = createServer((req: IncomingMessage, res: ServerResponse) => {
       const reqUrl = new URL(req.url ?? '/', `http://localhost:${port}`);
 
@@ -86,22 +105,32 @@ async function browserFlow(
       const params = Object.fromEntries(reqUrl.searchParams.entries());
       res.writeHead(200, { 'Content-Type': 'text/html' });
       res.end('<!doctype html><html><body><p>Authorization complete. You may close this tab.</p></body></html>');
-      server.close();
 
-      if (params['error']) { reject(new Error(`OAuth 2.0 authorization error: ${params['error_description'] ?? params['error']}`)); return; }
-      if (params['state'] !== state) { reject(new Error('OAuth 2.0: state mismatch.')); return; }
-      resolve(params);
+      if (params['error']) { finish(() => reject(new Error(`OAuth 2.0 authorization error: ${params['error_description'] ?? params['error']}`))); return; }
+      if (params['state'] !== state) { finish(() => reject(new Error('OAuth 2.0: state mismatch.'))); return; }
+      finish(() => resolve(params));
     });
+    activeRedirectServer = server;
 
-    server.on('error', reject);
+    // Single teardown for every exit path: cancel the timeout, free the port,
+    // and drop the shared reference so the next flow starts clean.
+    const finish = (settle: () => void) => {
+      if (timer) { clearTimeout(timer); timer = undefined; }
+      server.close();
+      if (activeRedirectServer === server) activeRedirectServer = null;
+      settle();
+    };
+
+    server.on('error', (err: NodeJS.ErrnoException) => {
+      finish(() => reject(err.code === 'EADDRINUSE'
+        ? new Error(`OAuth 2.0: local callback port ${port} is already in use. Close whatever is using it, or change the redirect port, and try again.`)
+        : err));
+    });
     server.listen(port, '127.0.0.1', () => {
-      shell.openExternal(authUrlFull.toString()).catch(reject);
+      shell.openExternal(authUrlFull.toString()).catch(e => finish(() => reject(e)));
     });
 
-    setTimeout(() => {
-      server.close();
-      reject(new Error('OAuth 2.0 authorization timed out (5 min).'));
-    }, 5 * 60 * 1000);
+    timer = setTimeout(() => finish(() => reject(new Error('OAuth 2.0 authorization timed out (5 min).'))), 5 * 60 * 1000);
   });
 
   // Implicit: the access token comes straight back - no exchange.

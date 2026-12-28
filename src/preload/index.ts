@@ -758,6 +758,13 @@ const api = {
   onUpdateError: (cb: (info: { message: string }) => void): void => {
     ipcRenderer.on(IPC.app.onUpdateError, (_e, info) => cb(info));
   },
+  // macOS menu Cmd+W -> close the active request tab in the renderer.
+  onCloseActiveTab: (cb: () => void): void => {
+    ipcRenderer.on(IPC.app.closeActiveTab, () => cb());
+  },
+  offCloseActiveTab: (): void => {
+    ipcRenderer.removeAllListeners(IPC.app.closeActiveTab);
+  },
 
   // Zoom
   setZoomFactor: (factor: number): void => webFrame.setZoomFactor(factor),

@@ -73,7 +73,7 @@ export interface UiSliceState {
   folderPanel: { collectionId: string; folderId: string } | null
   /** Active folder-panel sub-tab per folder (keyed by folderId), so returning to
    *  a folder restores the tab you left it on instead of resetting to docs. */
-  folderPanelTabs: Record<string, 'documentation' | 'data' | 'variables'>
+  folderPanelTabs: Record<string, 'documentation' | 'data' | 'variables' | 'auth'>
   coverageOpen: boolean
   compareOpen: boolean
 
@@ -86,6 +86,12 @@ export interface UiSliceState {
   /** Bumped by cycleSubTab(): the focused pane watches `nonce` and moves to the
    *  previous/next of its own visible sub-tabs. */
   subTabCycle: { nonce: number; pane: 'request' | 'response'; dir: -1 | 1 }
+
+  /** Wrap long lines in the request/response body editors. Per-machine. */
+  editorWrap: boolean
+
+  /** Show each request's path under its name in the sidebar tree. Per-machine. */
+  showRequestPath: boolean
 }
 
 export interface UiSliceActions {
@@ -121,7 +127,11 @@ export interface UiSliceActions {
   /** Bring the folder panel (docs/data/variables) to the front for a folder. */
   openFolderPanel: (collectionId: string, folderId: string) => void
   /** Remember which folder-panel sub-tab a folder is on. */
-  setFolderPanelTab: (folderId: string, tab: 'documentation' | 'data' | 'variables') => void
+  setFolderPanelTab: (folderId: string, tab: 'documentation' | 'data' | 'variables' | 'auth') => void
+  /** Toggle line wrapping in the body editors. */
+  setEditorWrap: (on: boolean) => void
+  /** Show or hide the request path under each sidebar request. */
+  setShowRequestPath: (on: boolean) => void
   setCoverageOpen: (open: boolean) => void
   setCoverageSpec: (spec: string) => void
   setCompareOpen: (open: boolean) => void
@@ -155,6 +165,9 @@ export const createUiSlice: StateCreator<
   sendSignal: 0,
   focusedPane: 'request',
   subTabCycle: { nonce: 0, pane: 'request', dir: 1 },
+  editorWrap: localStorage.getItem(STORAGE_KEYS.editorWrap) === 'true',
+  // Defaults on: only an explicit 'false' hides the sidebar request path.
+  showRequestPath: localStorage.getItem(STORAGE_KEYS.showRequestPath) !== 'false',
   collectionPanelOpen: false,
   folderPanel: null,
   folderPanelTabs: {},
@@ -227,6 +240,16 @@ export const createUiSlice: StateCreator<
   },
   openFolderPanel: (collectionId, folderId) => get().openFolderTab(collectionId, folderId),
   setFolderPanelTab: (folderId, tab) => set(s => { s.folderPanelTabs[folderId] = tab; }),
+
+  setEditorWrap: (on) => set(s => {
+    s.editorWrap = on;
+    localStorage.setItem(STORAGE_KEYS.editorWrap, String(on));
+  }),
+
+  setShowRequestPath: (on) => set(s => {
+    s.showRequestPath = on;
+    localStorage.setItem(STORAGE_KEYS.showRequestPath, String(on));
+  }),
 
   setCoverageOpen: (open) => set(s => { s.coverageOpen = open; }),
 
