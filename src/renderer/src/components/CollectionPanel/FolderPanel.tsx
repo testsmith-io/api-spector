@@ -137,6 +137,7 @@ export function FolderPanel() {
           <AuthEditor
             auth={auth}
             onChange={patchAuth}
+            authScope={{ collectionId: cid, folderId: folder.id }}
             intro={
               <p className="text-[11px] text-surface-500 leading-relaxed">
                 {t('Auth configured here is inherited by all requests in this folder unless the request overrides it with its own non-none auth type.')}

@@ -83,6 +83,7 @@ export function FolderSettingsModal({ collectionId, folder, onClose }: Props) {
             <AuthEditor
               auth={auth}
               onChange={patchAuth}
+              authScope={{ collectionId, folderId: folder.id }}
               intro={
                 <p className="text-[10px] text-surface-600">
                   {t('Auth configured here is inherited by all requests in this folder unless the request overrides it with its own non-none auth type.')}

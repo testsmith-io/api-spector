@@ -102,6 +102,7 @@ export function CollectionSettingsModal({ collection, onClose }: Props) {
             <AuthEditor
               auth={auth}
               onChange={patchAuth}
+              authScope={{ collectionId: collection.id }}
               intro={
                 <p className="text-[10px] text-surface-600">
                   {t('Auth configured here is inherited by all requests in this collection unless a folder or request overrides it with its own non-none auth type.')}
