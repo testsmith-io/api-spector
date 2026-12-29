@@ -417,6 +417,11 @@ export const createCollectionsSlice: StateCreator<
     const entry = s.collections[collectionId];
     if (!entry) return;
     entry.data.collectionVariables = { ...(entry.data.collectionVariables ?? {}), [key]: value };
+    // Drop any disabled copy of the same key so the new value isn't shadowed.
+    if (entry.data.collectionVariablesDisabled && key in entry.data.collectionVariablesDisabled) {
+      const { [key]: _removed, ...rest } = entry.data.collectionVariablesDisabled;
+      entry.data.collectionVariablesDisabled = rest;
+    }
     entry.dirty = true;
   }),
 
@@ -426,6 +431,10 @@ export const createCollectionsSlice: StateCreator<
     const folder = findFolder(entry.data.rootFolder, folderId);
     if (!folder) return;
     folder.variables = { ...(folder.variables ?? {}), [key]: value };
+    if (folder.variablesDisabled && key in folder.variablesDisabled) {
+      const { [key]: _removed, ...rest } = folder.variablesDisabled;
+      folder.variablesDisabled = rest;
+    }
     entry.dirty = true;
   }),
 
