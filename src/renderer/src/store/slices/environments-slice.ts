@@ -24,9 +24,11 @@ export interface EnvironmentsSliceActions {
   loadEnvironment: (relPath: string, data: Environment) => void
   setActiveEnvironment: (id: string | null) => void
   updateEnvironment: (id: string, data: Environment) => void
-  /** Set a plain (non-secret) variable on an environment, updating it if the
-   *  key exists or appending it otherwise, then persist the env to disk.
-   *  Used by "create environment variable" UI (e.g. from a response header). */
+  /** Upsert a plain-text variable on an environment: update the entry with this
+   *  key if it exists (regardless of its secret flag - a same-named secret is
+   *  replaced in place, not shadowed by a duplicate) or append it, then persist.
+   *  Used by "create environment variable" UI (e.g. from a response header) and
+   *  the OAuth2 "store token in a variable" option. */
   upsertEnvVar: (envId: string, key: string, value: string) => void
   addEnvironment: () => void
   duplicateEnvironment: (id: string) => void
@@ -62,9 +64,23 @@ export const createEnvironmentsSlice: StateCreator<
     set(s => {
       const env = s.environments[envId]?.data;
       if (!env) return;
-      const existing = env.variables.find(v => v.key === key && !v.secret);
-      if (existing) existing.value = value;
-      else env.variables.push({ key, value, enabled: true });
+      // Match by key regardless of the secret flag so storing a literal value
+      // (e.g. an OAuth2 token) overwrites a same-named secret instead of pushing
+      // a shadowed duplicate. The slot becomes a plain, enabled value.
+      const existing = env.variables.find(v => v.key === key);
+      if (existing) {
+        existing.value = value;
+        existing.enabled = true;
+        delete existing.secret;
+        delete existing.secretEncrypted;
+        delete existing.secretSalt;
+        delete existing.secretIv;
+        delete existing.secretHash;
+        delete existing.envRef;
+        delete existing.secretRef;
+      } else {
+        env.variables.push({ key, value, enabled: true });
+      }
     });
     const entry = get().environments[envId];
     if (entry) {
