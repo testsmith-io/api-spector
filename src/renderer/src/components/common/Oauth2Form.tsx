@@ -36,6 +36,7 @@ export function Oauth2Form({ auth, onChange, authScope }: {
   const patchGlobals       = useStore(s => s.patchGlobals);
   const upsertCollectionVar = useStore(s => s.upsertCollectionVar);
   const upsertFolderVar    = useStore(s => s.upsertFolderVar);
+  const recordScriptSession = useStore(s => s.recordScriptSession);
   const scopeCollectionId  = authScope?.collectionId;
   const scopeFolderId      = authScope?.folderId;
   function resolveCtx(): VarResolveContext {
@@ -83,6 +84,17 @@ export function Oauth2Form({ auth, onChange, authScope }: {
     } else {
       return; // environment scope but nothing active - nothing to write
     }
+    // A post-response script (sp.<scope>.set) may have written the same key into
+    // the in-memory session overlay, which wins over the persisted variable on
+    // every send. Seed the matching session scope with the fresh token so the
+    // new token actually takes effect instead of the stale script value.
+    const pair = { [name]: token };
+    recordScriptSession(
+      tokenVarScope === 'environment' ? { env: pair } :
+      tokenVarScope === 'global'      ? { globals: pair } :
+      tokenVarScope === 'collection'  ? { collection: pair } :
+      { folder: pair },
+    );
     setTokenVarSaved(name);
     setTimeout(() => setTokenVarSaved(''), 2500);
   }

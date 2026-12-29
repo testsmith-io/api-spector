@@ -77,4 +77,17 @@ describe('oauth token var upserts overwrite', () => {
     const f = useStore.getState().collections.col1.data.rootFolder.folders[0];
     expect(f.variables?.tok).toBe('NEW');
   });
+
+  // A post-response script's sp.environment.set writes the in-memory session
+  // overlay, which wins over the persisted env var on every send. Storing an
+  // OAuth2 token must also refresh that overlay or the stale script value keeps
+  // shadowing the new token (the reported "oauth2 stops working").
+  it('refreshes the session overlay so a script value no longer shadows the token', () => {
+    useStore.setState({ sessionScriptVars: { env: { plain: 'SCRIPT_STALE' }, collection: {}, folder: {}, globals: {} } });
+    // storeTokenInVar's effect for environment scope: persist + reseed session.
+    useStore.getState().upsertEnvVar('env1', 'plain', 'TOKEN2');
+    useStore.getState().recordScriptSession({ env: { plain: 'TOKEN2' } });
+    expect(useStore.getState().sessionScriptVars.env.plain).toBe('TOKEN2');
+    expect(useStore.getState().environments.env1.data.variables.find(v => v.key === 'plain')?.value).toBe('TOKEN2');
+  });
 });
