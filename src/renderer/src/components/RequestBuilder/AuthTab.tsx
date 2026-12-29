@@ -6,6 +6,7 @@ import type { ApiRequest, AuthConfig } from '../../../../shared/types';
 import { AuthEditor, type AuthEditorPatch } from '../common/AuthEditor';
 import { useStore } from '../../store';
 import { authIsConfigured, authTypeLabel, inheritedAuthWithSource } from '../../../../shared/request-collection';
+import { findFolderContaining } from '../../../../shared/folder-tree';
 import { useT } from '../../i18n';
 
 const { electron } = window;
@@ -21,8 +22,16 @@ export function AuthTab({ request, onChange }: { readonly request: ApiRequest; r
   const [saved, setSaved] = useState(false);
 
   const collections = useStore(s => s.collections);
-  const owning = Object.values(collections).find(c => request.id in c.data.requests)?.data;
+  const owningEntry = Object.entries(collections).find(([, c]) => request.id in c.data.requests);
+  const owning = owningEntry?.[1].data;
   const inherited = owning ? inheritedAuthWithSource(request.id, owning) : null;
+  // Collection + containing folder, so OAuth2 can store its token into a
+  // collection/folder variable. A request directly under root has no folder.
+  const containingFolder = owning ? findFolderContaining(owning.rootFolder, request.id) : null;
+  const authScope = {
+    collectionId: owningEntry?.[0],
+    folderId: containingFolder && containingFolder.id !== owning?.rootFolder.id ? containingFolder.id : undefined,
+  };
   const ownConfigured = authIsConfigured(request.auth);
   // Authorization Code / Implicit cannot be fetched by a plain send.
   const needsBrowser = inherited?.auth.type === 'oauth2'
@@ -46,6 +55,7 @@ export function AuthTab({ request, onChange }: { readonly request: ApiRequest; r
         auth={auth}
         onChange={setAuth}
         secrets={{ secretValue, setSecretValue, saved, saveSecret }}
+        authScope={authScope}
         className="text-xs"
       />
 

@@ -52,6 +52,9 @@ interface AuthEditorProps {
   readonly className?: string
   /** Rendered after the per-type fields (e.g. the AuthTab's OAuth 2.0 panel). */
   readonly children?: React.ReactNode
+  /** Collection / folder this auth belongs to, enabling the OAuth2 token-to-
+   *  collection/folder-variable option. */
+  readonly authScope?: { collectionId?: string; folderId?: string }
 }
 
 export function AuthEditor({
@@ -62,6 +65,7 @@ export function AuthEditor({
   secrets,
   className = '',
   children,
+  authScope,
 }: AuthEditorProps) {
   const t = useT();
   return (
@@ -228,7 +232,7 @@ export function AuthEditor({
       )}
 
       {/* OAuth 2.0 */}
-      {auth.type === 'oauth2' && <Oauth2Form auth={auth} onChange={onChange} />}
+      {auth.type === 'oauth2' && <Oauth2Form auth={auth} onChange={onChange} authScope={authScope} />}
 
       {children}
     </div>

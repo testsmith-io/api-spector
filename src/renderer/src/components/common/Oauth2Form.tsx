@@ -16,18 +16,28 @@ import { useT } from '../../i18n';
 
 const { electron } = window;
 
-export function Oauth2Form({ auth, onChange }: {
+export function Oauth2Form({ auth, onChange, authScope }: {
   readonly auth: Oauth2Auth
   readonly onChange: (p: AuthEditorPatch) => void
+  /** The collection / folder this auth belongs to, so the "store token in a
+   *  variable" option can target collection- and folder-scoped variables. */
+  readonly authScope?: { collectionId?: string; folderId?: string }
 }) {
   const t = useT();
   // Active scope for token fetch/refresh: main resolves the full {{var}} map
   // from this (environment incl. secret-manager refs, collection vars, globals),
   // so any {{var}} in the fields below resolves exactly like on the send path.
   const activeEnv          = useActiveEnvironment();
+  const activeEnvId        = useStore(s => s.activeEnvironmentId);
   const globals            = useStore(s => s.globals);
   const activeCollectionId = useStore(s => s.activeCollectionId);
   const collections        = useStore(s => s.collections);
+  const upsertEnvVar       = useStore(s => s.upsertEnvVar);
+  const patchGlobals       = useStore(s => s.patchGlobals);
+  const upsertCollectionVar = useStore(s => s.upsertCollectionVar);
+  const upsertFolderVar    = useStore(s => s.upsertFolderVar);
+  const scopeCollectionId  = authScope?.collectionId;
+  const scopeFolderId      = authScope?.folderId;
   function resolveCtx(): VarResolveContext {
     const collectionVars = activeCollectionId
       ? collections[activeCollectionId]?.data.collectionVariables ?? {}
@@ -42,8 +52,40 @@ export function Oauth2Form({ auth, onChange }: {
   const [showToken, setShowToken] = useState(false);
   const [copied, setCopied] = useState(false);
   const [keychainOpen, setKeychainOpen] = useState(!!auth.oauth2ClientSecretRef);
+  const [tokenVarOpen, setTokenVarOpen] = useState(!!auth.oauth2TokenVar);
+  const [tokenVarSaved, setTokenVarSaved] = useState('');
 
   const flow = auth.oauth2Flow ?? 'client_credentials';
+  const tokenVarScope = auth.oauth2TokenVarScope ?? 'environment';
+
+  // Whether the chosen scope has a concrete target to write to right now.
+  const scopeTargetMissing =
+    (tokenVarScope === 'environment' && !activeEnvId) ||
+    (tokenVarScope === 'collection'  && !scopeCollectionId) ||
+    (tokenVarScope === 'folder'      && !(scopeCollectionId && scopeFolderId));
+
+  // Optionally persist a freshly obtained token into a variable so other
+  // requests can use {{name}}. Scopes that lack a target are a no-op (a warning
+  // in the UI tells the user to pick a different scope).
+  function storeTokenInVar(token: string) {
+    const name = (auth.oauth2TokenVar ?? '').trim();
+    if (!name || !token) return;
+    if (tokenVarScope === 'global') {
+      patchGlobals({ [name]: token });
+    } else if (tokenVarScope === 'collection') {
+      if (!scopeCollectionId) return;
+      upsertCollectionVar(scopeCollectionId, name, token);
+    } else if (tokenVarScope === 'folder') {
+      if (!scopeCollectionId || !scopeFolderId) return;
+      upsertFolderVar(scopeCollectionId, scopeFolderId, name, token);
+    } else if (activeEnvId) {
+      upsertEnvVar(activeEnvId, name, token);
+    } else {
+      return; // environment scope but nothing active - nothing to write
+    }
+    setTokenVarSaved(name);
+    setTimeout(() => setTokenVarSaved(''), 2500);
+  }
 
   async function saveSecret(ref: string) {
     if (!secretValue || !ref) return;
@@ -59,6 +101,7 @@ export function Oauth2Form({ auth, onChange }: {
       const result = await electron.oauth2StartFlow(auth, resolveCtx());
       onChange({ oauth2CachedToken: result.accessToken, oauth2TokenExpiry: result.expiresAt });
       if (result.refreshToken) setRefreshToken(result.refreshToken);
+      storeTokenInVar(result.accessToken);
       setStatus('ok');
     } catch (e) {
       setStatus('error'); setError(e instanceof Error ? e.message : String(e));
@@ -72,6 +115,7 @@ export function Oauth2Form({ auth, onChange }: {
       const result = await electron.oauth2RefreshToken(auth, resolveCtx(), refreshToken);
       onChange({ oauth2CachedToken: result.accessToken, oauth2TokenExpiry: result.expiresAt });
       if (result.refreshToken) setRefreshToken(result.refreshToken);
+      storeTokenInVar(result.accessToken);
       setStatus('ok');
     } catch (e) {
       setStatus('error'); setError(e instanceof Error ? e.message : String(e));
@@ -245,6 +289,51 @@ export function Oauth2Form({ auth, onChange }: {
           placeholder={t('read write')}
           className="mt-1 w-full bg-surface-800 border border-surface-700 rounded px-2 py-1 focus:outline-none focus:border-blue-500"
         />
+      </div>
+
+      {/* Optional: store the obtained token in a variable for use as {{name}} */}
+      <div>
+        <button
+          onClick={() => setTokenVarOpen(o => !o)}
+          className="text-[10px] text-surface-500 hover:text-surface-300 text-left transition-colors w-fit"
+        >
+          <span className="text-[18px] leading-none">{tokenVarOpen ? '▾' : '▸'}</span> {t('Store token in a variable')}
+        </button>
+        {tokenVarOpen && (
+          <div className="flex flex-col gap-1 pl-3 border-l border-surface-800 mt-1">
+            <p className="text-surface-500 text-[10px]">
+              {t('On "Get Token" / "Refresh", also write the access token to this variable so other requests can use it as :placeholder.', { placeholder: '{{name}}' })}
+            </p>
+            <div className="flex gap-2">
+              <select
+                value={tokenVarScope}
+                onChange={e => onChange({ oauth2TokenVarScope: e.target.value as Oauth2Auth['oauth2TokenVarScope'] })}
+                className="w-32 bg-surface-800 border border-surface-700 rounded px-2 py-1 focus:outline-none focus:border-blue-500"
+              >
+                <option value="environment">{t('Environment')}</option>
+                {(scopeCollectionId || tokenVarScope === 'collection') && <option value="collection">{t('Collection')}</option>}
+                {((scopeCollectionId && scopeFolderId) || tokenVarScope === 'folder') && <option value="folder">{t('Folder')}</option>}
+                <option value="global">{t('Global')}</option>
+              </select>
+              <input
+                value={auth.oauth2TokenVar ?? ''}
+                onChange={e => onChange({ oauth2TokenVar: e.target.value })}
+                placeholder={t('variable name (e.g. accessToken)')}
+                className="flex-1 bg-surface-800 border border-surface-700 rounded px-2 py-1 focus:outline-none focus:border-blue-500 font-mono"
+              />
+            </div>
+            {scopeTargetMissing && (
+              <p className="text-amber-400/80 text-[10px]">
+                {tokenVarScope === 'environment'
+                  ? t('No active environment - the token will not be stored. Pick an environment or another scope.')
+                  : t('This scope has no target here - the token will not be stored. Pick another scope.')}
+              </p>
+            )}
+            {tokenVarSaved && (
+              <p className="text-emerald-400 text-[10px]">{t('Saved token to the :scope variable ":name".', { scope: tokenVarScope, name: tokenVarSaved })}</p>
+            )}
+          </div>
+        )}
       </div>
 
       <div className="flex items-center gap-2 pt-1">

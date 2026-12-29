@@ -53,6 +53,11 @@ export interface Oauth2Auth {
   /** In-memory cache - NOT persisted to disk. Cleared on app load. */
   oauth2CachedToken?: string
   oauth2TokenExpiry?: number
+  /** Optional: on a successful fetch/refresh, also write the access token into
+   *  this variable so other requests can reference it as {{name}}. */
+  oauth2TokenVar?: string
+  /** Where `oauth2TokenVar` is written. Defaults to the active environment. */
+  oauth2TokenVarScope?: 'environment' | 'global' | 'collection' | 'folder'
   // Basic auth fields reused for oauth2 'password' flow
   username?: string
   password?: string

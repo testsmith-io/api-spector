@@ -1567,6 +1567,21 @@ export function GitPanel() {
 
   const state = info?.state ?? 'none';
 
+  if (state === 'no-git') {
+    return (
+      <div className="flex-1 flex flex-col items-center justify-center gap-3 px-4 text-center">
+        <p className="text-xs text-surface-300">{t('Git was not found on your system.')}</p>
+        <p className="text-[11px] text-surface-500">
+          {t('Install git and make sure it is on your PATH, then retry. On macOS you can run "xcode-select --install".')}
+        </p>
+        <button
+          onClick={refresh}
+          className="px-3 py-1.5 bg-surface-800 hover:bg-surface-700 rounded text-xs transition-colors"
+        >{t('Retry')}</button>
+      </div>
+    );
+  }
+
   if (state === 'none') {
     return (
       <div className="flex-1 flex flex-col items-center justify-center gap-3 px-4 text-center">

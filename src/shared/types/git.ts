@@ -14,8 +14,9 @@ export interface GitFile {
  *  - `none`: not in any repo.
  *  - `own`: the workspace dir is the repo root.
  *  - `scoped`: a subfolder of an enclosing repo, scoped mode on - git ops limited to this subtree.
- *  - `enclosing-available`: inside an enclosing repo but scoped mode off. */
-export type GitRepoState = 'none' | 'own' | 'scoped' | 'enclosing-available'
+ *  - `enclosing-available`: inside an enclosing repo but scoped mode off.
+ *  - `no-git`: the git executable could not be found (not installed / not on PATH). */
+export type GitRepoState = 'none' | 'own' | 'scoped' | 'enclosing-available' | 'no-git'
 
 export interface GitRepoInfo {
   state: GitRepoState

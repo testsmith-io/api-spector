@@ -163,6 +163,11 @@ export interface CollectionsSliceActions {
   updateCollectionScripts: (id: string, preRequestScript: string | undefined, postRequestScript: string | undefined) => void
   updateCollectionDescription: (id: string, description: string) => void
   updateCollectionVariables: (id: string, variables: Record<string, string>, disabled?: Record<string, string>) => void
+  /** Upsert a single collection variable (used by the OAuth2 "store token in a
+   *  variable" option). Marks the collection dirty so autosave persists it. */
+  upsertCollectionVar: (collectionId: string, key: string, value: string) => void
+  /** Upsert a single folder variable. Marks the owning collection dirty. */
+  upsertFolderVar: (collectionId: string, folderId: string, key: string, value: string) => void
 }
 
 export type CollectionsSlice = CollectionsSliceState & CollectionsSliceActions
@@ -406,6 +411,22 @@ export const createCollectionsSlice: StateCreator<
     s.collections[id].data.collectionVariables = variables;
     s.collections[id].data.collectionVariablesDisabled = disabled;
     s.collections[id].dirty = true;
+  }),
+
+  upsertCollectionVar: (collectionId, key, value) => set(s => {
+    const entry = s.collections[collectionId];
+    if (!entry) return;
+    entry.data.collectionVariables = { ...(entry.data.collectionVariables ?? {}), [key]: value };
+    entry.dirty = true;
+  }),
+
+  upsertFolderVar: (collectionId, folderId, key, value) => set(s => {
+    const entry = s.collections[collectionId];
+    if (!entry) return;
+    const folder = findFolder(entry.data.rootFolder, folderId);
+    if (!folder) return;
+    folder.variables = { ...(folder.variables ?? {}), [key]: value };
+    entry.dirty = true;
   }),
 
   updateCollectionAuthAndHeaders: (id, auth, headers) => set(s => {

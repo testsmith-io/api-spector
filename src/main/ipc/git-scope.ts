@@ -31,13 +31,38 @@ export interface GitScope {
 // repo (e.g. after `git init`) does, and callers invalidate explicitly.
 const toplevelCache = new Map<string, string | null>();
 
+// Set when a git command fails because the binary can't be spawned (not
+// installed / not on PATH). Lets the panel say "install git" instead of the
+// misleading "not a git repository". Not cached, so installing git and
+// refreshing picks it up.
+let gitBinaryMissing = false;
+
+/** True when the last toplevel lookup failed because git itself was not found. */
+export function isGitMissing(): boolean { return gitBinaryMissing; }
+
+// A spawn failure for the git executable, across platforms: Node's ENOENT,
+// simple-git's wrapped "spawn git ENOENT", and the shell messages.
+function looksLikeMissingGit(err: unknown): boolean {
+  const e = err as NodeJS.ErrnoException | undefined;
+  if (e?.code === 'ENOENT') return true;
+  const msg = String(e?.message ?? err ?? '');
+  return /spawn git ENOENT/i.test(msg)
+    || (/ENOENT/i.test(msg) && /git/i.test(msg))
+    || /'git' is not recognized/i.test(msg)   // Windows cmd
+    || /git: command not found/i.test(msg);   // POSIX shell
+}
+
 async function repoToplevel(wsDir: string): Promise<string | null> {
   if (toplevelCache.has(wsDir)) return toplevelCache.get(wsDir) ?? null;
   let top: string | null = null;
   try {
     const out = await simpleGit(wsDir).revparse(['--show-toplevel']);
     top = out.trim() || null;
-  } catch {
+    gitBinaryMissing = false;
+  } catch (err) {
+    // Git not found: don't cache (so a later install is picked up), and flag it
+    // so callers can tell this apart from "not in a repo".
+    if (looksLikeMissingGit(err)) { gitBinaryMissing = true; return null; }
     top = null;
   }
   toplevelCache.set(wsDir, top);
@@ -55,7 +80,9 @@ export async function resolveGitScope(): Promise<GitScope> {
   const wsDir = getWorkspaceDir();
   if (!wsDir) throw new Error('No workspace open');
   const top = await repoToplevel(wsDir);
-  if (!top) throw new Error('Not a git repository');
+  if (!top) throw new Error(gitBinaryMissing
+    ? 'Git was not found. Install git and make sure it is on your PATH.'
+    : 'Not a git repository');
   const rel = relative(top, wsDir);
   if (rel === '') {
     return { git: simpleGit(top), scope: '', repoRoot: top, mode: 'own' };
@@ -72,7 +99,7 @@ export async function detectRepoInfo(): Promise<GitRepoInfo> {
   const wsDir = getWorkspaceDir();
   if (!wsDir) return { state: 'none' };
   const top = await repoToplevel(wsDir);
-  if (!top) return { state: 'none' };
+  if (!top) return { state: gitBinaryMissing ? 'no-git' : 'none' };
   const rel = relative(top, wsDir);
   if (rel === '') return { state: 'own' };
   const scope = toPosix(rel);
