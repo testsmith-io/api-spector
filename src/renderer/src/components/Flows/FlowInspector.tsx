@@ -11,6 +11,9 @@ import { BLOCK_SPECS, FLOW_BLOCK_COLORS } from '../../../../shared/flow-blocks';
 import { blockIO } from '../../../../shared/flow-io';
 import type { FlowBlockType, FlowBlockConfig, FlowConditionCase } from '../../../../shared/types';
 import { useT } from '../../i18n';
+import { CodeField } from '../common/CodeField';
+import { useVarNames } from '../../hooks/useVarNames';
+import { useVarValues } from '../../hooks/useVarValues';
 
 const INSPECTOR_INPUT = 'w-full text-xs bg-surface-800 border border-surface-700 rounded px-2 py-1 focus:outline-none focus:border-blue-500';
 
@@ -56,7 +59,6 @@ export interface InspectedBlock {
 }
 
 const INPUT = 'w-full text-xs bg-surface-800 border border-surface-700 rounded px-2 py-1 focus:outline-none focus:border-blue-500';
-const MONO = 'w-full text-[11px] font-mono bg-surface-900 border border-surface-700 rounded px-2 py-1.5 focus:outline-none focus:border-blue-500 resize-y';
 
 function Field({ label, hint, children }: { readonly label: string; readonly hint?: string; readonly children: React.ReactNode }) {
   return (
@@ -80,6 +82,8 @@ export function FlowInspector({
   readonly onClose: () => void
 }) {
   const t = useT();
+  const varNames = useVarNames();
+  const varValues = useVarValues();
   const spec = BLOCK_SPECS[block.type];
   const cfg = block.config;
   const isStart = block.type === 'start';
@@ -168,7 +172,11 @@ export function FlowInspector({
 
         {block.type === 'if' && (
           <Field label={t('Condition')} hint={t('JS boolean. True routes the `true` port. e.g. sp.response.code === 200')}>
-            <textarea rows={3} className={MONO} value={cfg.expression ?? ''} onChange={e => onPatchConfig({ expression: e.target.value })} />
+            <CodeField
+              value={cfg.expression ?? ''} onChange={v => onPatchConfig({ expression: v })}
+              varNames={varNames} varValues={varValues} ariaLabel={t('Condition')}
+              placeholder="sp.response.code === 200" minHeight={64}
+            />
           </Field>
         )}
 
@@ -187,9 +195,10 @@ export function FlowInspector({
                       className="text-surface-600 hover:text-red-400 text-sm leading-none px-1" title={t('Remove case')}
                     >×</button>
                   </div>
-                  <textarea
-                    rows={2} className={MONO} value={c.expression} placeholder="sp.response.code < 400"
-                    onChange={e => setCases((cfg.cases ?? []).map((x, xi) => xi === i ? { ...x, expression: e.target.value } : x))}
+                  <CodeField
+                    value={c.expression} placeholder="sp.response.code < 400" minHeight={48}
+                    varNames={varNames} varValues={varValues} ariaLabel={t('Case condition')}
+                    onChange={v => setCases((cfg.cases ?? []).map((x, xi) => xi === i ? { ...x, expression: v } : x))}
                   />
                 </div>
               ))}
@@ -206,7 +215,12 @@ export function FlowInspector({
             label={t('Script')}
             hint={block.type === 'validate' ? t('Assert with sp.test(...) / sp.expect(...).') : t('Run JS; set variables with sp.variables.set(...).')}
           >
-            <textarea rows={8} className={MONO} value={cfg.script ?? ''} onChange={e => onPatchConfig({ script: e.target.value })} />
+            <CodeField
+              value={cfg.script ?? ''} onChange={v => onPatchConfig({ script: v })}
+              varNames={varNames} varValues={varValues}
+              ariaLabel={block.type === 'validate' ? t('Validation script') : t('Script')}
+              minHeight={160}
+            />
           </Field>
         )}
 
@@ -224,7 +238,11 @@ export function FlowInspector({
               </select>
             </Field>
             <Field label={t('Value')} hint={t('JS expression, e.g. sp.response.json().token')}>
-              <textarea rows={3} className={MONO} value={cfg.valueExpression ?? ''} onChange={e => onPatchConfig({ valueExpression: e.target.value })} />
+              <CodeField
+                value={cfg.valueExpression ?? ''} onChange={v => onPatchConfig({ valueExpression: v })}
+                varNames={varNames} varValues={varValues} ariaLabel={t('Value')}
+                placeholder="sp.response.json().token" minHeight={64}
+              />
             </Field>
           </>
         )}
@@ -242,7 +260,11 @@ export function FlowInspector({
         {block.type === 'forEach' && (
           <>
             <Field label={t('List expression')} hint={t('JS returning an array, e.g. sp.response.json().items')}>
-              <textarea rows={3} className={MONO} value={cfg.expression ?? ''} onChange={e => onPatchConfig({ expression: e.target.value })} />
+              <CodeField
+                value={cfg.expression ?? ''} onChange={v => onPatchConfig({ expression: v })}
+                varNames={varNames} varValues={varValues} ariaLabel={t('List expression')}
+                placeholder="sp.response.json().items" minHeight={64}
+              />
             </Field>
             <Field label={t('Item variable')} hint={t('Exposed as data.<name> and {{<name>}} in the body.')}>
               <input className={INPUT} value={cfg.itemVar ?? 'item'} onChange={e => onPatchConfig({ itemVar: e.target.value })} />
@@ -276,7 +298,11 @@ export function FlowInspector({
               <input className={INPUT} value={cfg.intoVar ?? 'results'} onChange={e => onPatchConfig({ intoVar: e.target.value })} />
             </Field>
             <Field label={t('Value expression')} hint={t('JS value to collect. Defaults to the last response body.')}>
-              <textarea rows={2} className={MONO} value={cfg.valueExpression ?? ''} placeholder="sp.response.json()" onChange={e => onPatchConfig({ valueExpression: e.target.value })} />
+              <CodeField
+                value={cfg.valueExpression ?? ''} onChange={v => onPatchConfig({ valueExpression: v })}
+                varNames={varNames} varValues={varValues} ariaLabel={t('Value expression')}
+                placeholder="sp.response.json()" minHeight={48}
+              />
             </Field>
           </>
         )}
@@ -284,7 +310,11 @@ export function FlowInspector({
         {block.type === 'display' && (
           <>
             <Field label={t('Value')} hint={t('JS expression (e.g. sp.response.json()) or plain text.')}>
-              <textarea rows={3} className={MONO} value={cfg.message ?? ''} onChange={e => onPatchConfig({ message: e.target.value })} />
+              <CodeField
+                value={cfg.message ?? ''} onChange={v => onPatchConfig({ message: v })}
+                varNames={varNames} varValues={varValues} ariaLabel={t('Value')}
+                placeholder="sp.response.json()" minHeight={64}
+              />
             </Field>
             <Field label={t('Render as')}>
               <select className={INPUT} value={cfg.as ?? 'json'} onChange={e => onPatchConfig({ as: e.target.value as FlowBlockConfig['as'] })}>
@@ -298,7 +328,11 @@ export function FlowInspector({
 
         {block.type === 'log' && (
           <Field label={t('Message')} hint={t('JS expression or plain text.')}>
-            <textarea rows={3} className={MONO} value={cfg.message ?? ''} onChange={e => onPatchConfig({ message: e.target.value })} />
+            <CodeField
+              value={cfg.message ?? ''} onChange={v => onPatchConfig({ message: v })}
+              varNames={varNames} varValues={varValues} ariaLabel={t('Message')}
+              minHeight={64}
+            />
           </Field>
         )}
       </div>

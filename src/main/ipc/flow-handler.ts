@@ -10,7 +10,8 @@ import { handleIpc } from './handle';
 import type { RunFlowPayload, Collection, ApiRequest } from '../../shared/types';
 import { runFlow, type FlowEngineDeps, type FlowRunSummary } from '../../shared/flow-engine';
 import { normalizeFlow } from '../../shared/flow-blocks';
-import { resolveInheritedAuthAndHeaders, authIsConfigured } from '../../shared/request-collection';
+import { resolveInheritedAuthAndHeaders, authIsConfigured, resolveInheritedScripts } from '../../shared/request-collection';
+import { collectFolderVars } from '../../shared/folder-tree';
 import { executeRunnerRequest, buildDispatcher } from '../request-exec';
 import { runScript, evaluateExpression } from '../script-runner';
 import { buildEnvVars, interpolate } from '../interpolation';
@@ -45,6 +46,12 @@ export function registerFlowHandler(ipc: IpcMain): void {
         const inheritedHeaders = inherited.headers.filter(h => h.enabled && h.key);
         if (inheritedHeaders.length) req.headers = [...inheritedHeaders, ...(req.headers ?? [])];
 
+        // Honor collection/folder-level pre/post scripts and folder variables,
+        // exactly as the collection runner does, so a request behaves the same
+        // inside a flow as when run on its own.
+        const { pre, post } = resolveInheritedScripts(original.id, col);
+        const folderVars = collectFolderVars(col.rootFolder, original.id);
+
         const { result, updatedEnvVars, updatedCollectionVars, updatedGlobals, updatedLocalVars } =
           await executeRunnerRequest({
             req,
@@ -52,6 +59,9 @@ export function registerFlowHandler(ipc: IpcMain): void {
             envVars: input.envVars,
             globals: input.globals,
             localVars: input.localVars,
+            folderVars,
+            inheritedPreScripts: pre,
+            inheritedPostScripts: post,
             dispatcher,
             // Flows chain on the real response (e.g. extracting an access_token
             // the next block sends as a Bearer), so the body must NOT be PII-

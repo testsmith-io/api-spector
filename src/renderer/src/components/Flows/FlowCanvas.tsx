@@ -233,6 +233,31 @@ function BottomPanel({ runner, flowName, problems, onFocusBlock, tab, setTab }: 
     setOpenLog(fails);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [summary]);
+  // Resizable height, dragged from the top edge and remembered across runs.
+  const [height, setHeight] = useState<number>(() => {
+    try { const v = Number(localStorage.getItem('flow-result-panel-h')); if (v >= 120) return v; } catch { /* no storage */ }
+    return 176;
+  });
+  const startResize = (e: React.PointerEvent) => {
+    e.preventDefault();
+    const startY = e.clientY;
+    const startH = height;
+    let latest = startH;
+    const onMove = (ev: PointerEvent) => {
+      latest = Math.max(120, Math.min(window.innerHeight * 0.8, startH + (startY - ev.clientY)));
+      setHeight(latest);
+    };
+    const onUp = () => {
+      window.removeEventListener('pointermove', onMove);
+      window.removeEventListener('pointerup', onUp);
+      document.body.style.userSelect = '';
+      try { localStorage.setItem('flow-result-panel-h', String(Math.round(latest))); } catch { /* no storage */ }
+    };
+    document.body.style.userSelect = 'none';
+    window.addEventListener('pointermove', onMove);
+    window.addEventListener('pointerup', onUp);
+  };
+
   const varEntries = Object.entries(variables);
   // Rich data values that aren't already visible as a scalar variable.
   const dataEntries = Object.entries(data).filter(([k, v]) => typeof v === 'object' && v !== null || !(k in variables));
@@ -256,7 +281,15 @@ function BottomPanel({ runner, flowName, problems, onFocusBlock, tab, setTab }: 
   );
 
   return (
-    <div className="h-44 flex-shrink-0 border-t border-surface-800 bg-surface-950 flex flex-col">
+    <div className="flex-shrink-0 border-t border-surface-800 bg-surface-950 flex flex-col" style={{ height }}>
+      <div
+        onPointerDown={startResize}
+        role="separator"
+        aria-orientation="horizontal"
+        aria-label={t('Resize results panel')}
+        title={t('Drag to resize')}
+        className="h-1.5 shrink-0 -mt-px cursor-row-resize bg-transparent hover:bg-blue-500/40 transition-colors"
+      />
       <div className="flex items-center gap-1 border-b border-surface-800 flex-shrink-0 sticky top-0">
         {hasProblems && <Tab id="problems" label={<span className={errorCount > 0 ? 'text-red-400' : 'text-amber-400'}>{t('Problems')} ({problems.length})</span>} />}
         {hasLog && <Tab id="log" label={t('Run log')} />}

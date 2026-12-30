@@ -51,6 +51,8 @@ The **Params** tab holds key/value parameters. Each row has a type selector — 
 
 **Query parameters** are appended to the URL as `?key=value` (URL-encoded). Add them here or type them straight into the URL; the two stay in sync.
 
+A query parameter's value is sent as written. It is only filled from a variable when the value itself is a `{{name}}` reference. A row keyed `status` with the value `active` always sends `status=active`, even if a variable (or a flow input) named `status` exists. To make it overridable, set the value to `{{status}}`. Unlike path parameters, a query row is never matched by its key, so the key name alone never pulls in a variable.
+
 **Path parameters** are substituted into the URL. Put a `{{name}}` token where the value goes, then add a row keyed `name` with its type set to **path**:
 
 ```

@@ -212,6 +212,13 @@ export async function runFlow(
     ...ctx.globals, ...ctx.collectionVars, ...ctx.envVars, ...ctx.localVars,
   });
 
+  // Pre-resolve {{var}} tokens in a block's code before it runs as JS, so an
+  // expression/script can reference a variable either as sp.variables.get('x')
+  // or the short {{x}} form (matching request pre/post scripts). Unknown tokens
+  // are left intact by interpolate().
+  const interp = (code: string): string =>
+    deps.interpolate ? deps.interpolate(code, mergedVars()) : code;
+
   const record = (
     block: FlowBlock,
     status: FlowBlockStatus,
@@ -307,7 +314,7 @@ export async function runFlow(
 
         case 'evaluate': {
           deps.onEvent?.({ kind: 'block-start', blockId: block.id, blockType: block.type, status: 'running', iteration });
-          const r = await deps.runScript(cfg.script ?? '', scriptInput());
+          const r = await deps.runScript(interp(cfg.script ?? ''), scriptInput());
           applyScopes(r);
           record(block, r.error ? 'error' : 'done', { iteration, error: r.error, testResults: r.testResults });
           return ['out'];
@@ -315,7 +322,7 @@ export async function runFlow(
 
         case 'validate': {
           deps.onEvent?.({ kind: 'block-start', blockId: block.id, blockType: block.type, status: 'running', iteration });
-          const r = await deps.runScript(cfg.script ?? '', scriptInput());
+          const r = await deps.runScript(interp(cfg.script ?? ''), scriptInput());
           applyScopes(r);
           const failed = Boolean(r.error) || (r.testResults ?? []).some(t => !t.passed);
           record(block, r.error ? 'error' : failed ? 'failed' : 'passed', { iteration, error: r.error, testResults: r.testResults });
@@ -323,7 +330,7 @@ export async function runFlow(
         }
 
         case 'setVar': {
-          const r = await deps.evalExpression(cfg.valueExpression ?? 'undefined', scriptInput());
+          const r = await deps.evalExpression(interp(cfg.valueExpression ?? 'undefined'), scriptInput());
           applyScopes(r);
           const name = cfg.varName;
           if (name) {
@@ -340,7 +347,7 @@ export async function runFlow(
         }
 
         case 'if': {
-          const r = await deps.evalExpression(cfg.expression ?? 'false', scriptInput());
+          const r = await deps.evalExpression(interp(cfg.expression ?? 'false'), scriptInput());
           applyScopes(r);
           if (r.error) { record(block, 'error', { iteration, error: r.error }); return ['false']; }
           record(block, 'done', { iteration });
@@ -349,7 +356,7 @@ export async function runFlow(
 
         case 'condition': {
           for (const c of cfg.cases ?? []) {
-            const r = await deps.evalExpression(c.expression, scriptInput());
+            const r = await deps.evalExpression(interp(c.expression), scriptInput());
             applyScopes(r);
             if (!r.error && r.value) { record(block, 'done', { iteration }); return [c.id]; }
           }
@@ -456,7 +463,7 @@ export async function runFlow(
         }
 
         case 'forEach': {
-          const r = await deps.evalExpression(cfg.expression ?? '[]', scriptInput());
+          const r = await deps.evalExpression(interp(cfg.expression ?? '[]'), scriptInput());
           applyScopes(r);
           if (r.error) { record(block, 'error', { iteration, error: r.error }); return ['done']; }
           const list = Array.isArray(r.value) ? r.value : r.value == null ? [] : [r.value];
@@ -495,7 +502,7 @@ export async function runFlow(
           const intoVar = cfg.intoVar || 'results';
           let value: unknown;
           if (cfg.valueExpression) {
-            const r = await deps.evalExpression(cfg.valueExpression, scriptInput());
+            const r = await deps.evalExpression(interp(cfg.valueExpression), scriptInput());
             applyScopes(r);
             value = r.value;
           } else {
