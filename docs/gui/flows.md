@@ -41,9 +41,11 @@ Logic is written in the same `sp.*` JavaScript sandbox as request pre/post scrip
 - `sp.variables.get(...)` / `sp.variables.set(...)` — local variables; `sp.globals`, `sp.environment`, `sp.collectionVariables` for other scopes.
 - `data.<name>` — the rich data channel (loop items, `Set Variable` outputs, collected lists).
 
+You can also reference a variable with the short `{{name}}` form inside any block's expression or script, so `sp.variables.get('token')` and `{{token}}` are interchangeable. The token is replaced with the variable's value before the code runs, so quote it when you need a string: write `'{{status}}' === 'active'`, not `{{status}} === 'active'`. An unknown token is left untouched.
+
 ## Variables and data
 
-- **Flow inputs** — the **Start** block can declare input variables (name/value). They're seeded before the run, so a request can reference `{{email}}` etc.
+- **Flow inputs** — the **Start** block can declare input variables (name/value). They're seeded before the run, so a request can reference `{{email}}` etc. A flow input only reaches a request where that request uses the `{{name}}` reference. Declaring an input named `status` does not change a query parameter whose value is the literal `active`; set that value to `{{status}}` first. See [query parameters](collections.md#params).
 - **Between steps** — variables set by a request's post-script, a **Set Variable**, or an **Evaluate** block carry forward to every later block (the same scope threading the collection runner uses). That's how you capture a token on login and send it as `Bearer {{token}}` later.
 - **Loops** — **For Each** exposes the current item as its item variable (and index). **Collect** gathers values into a list you read after the loop.
 - **I/O chips** — every block shows the variables it **reads** (`in`) and **writes** (`out`), and the inspector lists them, so a block's data contract is visible at a glance.

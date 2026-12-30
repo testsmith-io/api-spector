@@ -321,3 +321,43 @@ describe('runFlow', () => {
     expect(pRec?.status).toBe('failed');
   });
 });
+
+describe('{{var}} short form in block code', () => {
+  // When deps.interpolate is provided, a block's expression/script can reference
+  // a variable with the short {{name}} form as well as sp.variables.get('name').
+  const testInterpolate = (str: string, vars: Record<string, string>): string =>
+    str.replaceAll(/\{\{\s*(\w+)\s*\}\}/g, (m, k) => (k in vars ? vars[k] : m));
+
+  it('resolves {{var}} in an if condition and a setVar value', async () => {
+    const h = harness();
+    const deps = { ...h.deps, interpolate: testInterpolate };
+    const s  = block('start', { inputs: [{ key: 'threshold', value: '5' }] });
+    const iff = block('if', { expression: '{{threshold}} > 3' });
+    const sv = block('setVar', { varName: 'copy', scope: 'local', valueExpression: '{{threshold}}' });
+    const yes = block('log', { message: 'yes' });
+    const no  = block('log', { message: 'no' });
+    const e = block('end');
+    const f = flow(
+      [s, iff, sv, yes, no, e],
+      [edge(s.id, iff.id), edge(iff.id, sv.id, 'true'), edge(iff.id, no.id, 'false'), edge(sv.id, yes.id), edge(yes.id, e.id)],
+    );
+    const summary = await runFlow(f, deps);
+    expect(h.logs).toEqual(['yes']);
+    expect(summary.variables?.localVars.copy).toBe('5');
+  });
+
+  it('resolves {{var}} in a forEach list expression', async () => {
+    const h = harness();
+    const deps = { ...h.deps, interpolate: testInterpolate };
+    const s = block('start', { inputs: [{ key: 'items', value: '[1,2,3]' }] });
+    const fe = block('forEach', { expression: '{{items}}', itemVar: 'it' });
+    const lg = block('log', { message: 'data.it' });
+    const e = block('end');
+    const f = flow(
+      [s, fe, lg, e],
+      [edge(s.id, fe.id), edge(fe.id, lg.id, 'body'), edge(fe.id, e.id, 'done')],
+    );
+    await runFlow(f, deps);
+    expect(h.logs).toEqual(['1', '2', '3']);
+  });
+});

@@ -10,6 +10,7 @@ import type { FlowEngineDeps, FlowRunSummary, FlowRunEvent } from '../shared/flo
 import { normalizeFlow } from '../shared/flow-blocks';
 import { executeRunnerRequest, buildDispatcher, type ProxyConfig, type TlsConfig } from './request-exec';
 import { runScript, evaluateExpression } from './script-runner';
+import { interpolate } from './interpolation';
 import type { ApiRequest, Flow, FlowRequestRef } from '../shared/types';
 
 export interface HeadlessFlowInput {
@@ -78,6 +79,7 @@ export async function runFlowHeadless(input: HeadlessFlowInput): Promise<FlowRun
     },
     resolveFlow: (id) => flows.find(f => f.id === id) ?? null,
     sleep: (ms) => new Promise(resolve => setTimeout(resolve, ms)),
+    interpolate: (str, vars) => interpolate(str, vars),
     onEvent: input.onEvent,
   };
 

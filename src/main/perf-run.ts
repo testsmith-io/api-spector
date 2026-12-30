@@ -102,6 +102,7 @@ async function buildFlowDeps(payload: PerfRunPayload): Promise<{ deps: FlowEngin
     },
     resolveFlow: (flowId) => flows.find(f => f.id === flowId) ?? null,
     sleep: (ms) => new Promise(resolve => setTimeout(resolve, ms)),
+    interpolate: (str, vars) => interpolate(str, vars),
   };
   return { deps, flow, envVars, globals };
 }
