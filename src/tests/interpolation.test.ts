@@ -20,6 +20,15 @@ describe('interpolate', () => {
     expect(interpolate('{{unknown}}', {})).toBe('{{unknown}}');
   });
 
+  it('renders an optional {{var?}} empty when missing, keeps its value when present', () => {
+    expect(interpolate('{{consumer?}}', {})).toBe('');
+    expect(interpolate('a{{consumer?}}b', {})).toBe('ab');
+    expect(interpolate('{{consumer?}}', { consumer: '{"a":1}' })).toBe('{"a":1}');
+    expect(interpolate('{{ consumer ?}}', { consumer: 'x' })).toBe('x');
+    // without the marker, a missing var is still left literal
+    expect(interpolate('{{consumer}}', {})).toBe('{{consumer}}');
+  });
+
   it('handles variables with surrounding whitespace in the key', () => {
     expect(interpolate('{{ name }}', { name: 'world' })).toBe('world');
   });
