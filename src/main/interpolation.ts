@@ -48,12 +48,17 @@ export async function buildDynamicVars(): Promise<Record<string, string>> {
 }
 
 /** Replace {{var}} placeholders from the merged vars map. Unmatched tokens that
- *  look like expressions (contain `.` or `(`) are evaluated with faker and dayjs in scope. */
+ *  look like expressions (contain `.` or `(`) are evaluated with faker and dayjs in scope.
+ *  A trailing `?` ({{var?}}) marks the placeholder optional: it renders empty instead of
+ *  being left as the literal token when it can't be resolved. */
 export function interpolate(str: string, vars: Record<string, string>): string {
   // One level of `{...}` is allowed inside the token so object-arg expressions
   // resolve, e.g. {{faker.date.between({ from: '…', to: '…' })}}.
   return str.replaceAll(/\{\{\s*((?:[^{}]|\{[^{}]*\})+?)\s*\}\}/g, (match, key) => {
-    const trimmed = key.trim();
+    let trimmed = key.trim();
+    // Optional marker: {{var?}} resolves to empty when missing, not the literal token.
+    const optional = trimmed.endsWith('?');
+    if (optional) trimmed = trimmed.slice(0, -1).trim();
     if (trimmed in vars) return vars[trimmed];
     if (_exprContext && (trimmed.includes('.') || trimmed.includes('('))) {
       try {
@@ -63,7 +68,7 @@ export function interpolate(str: string, vars: Record<string, string>): string {
         // Not a valid expression: leave unresolved.
       }
     }
-    return match;
+    return optional ? '' : match;
   });
 }
 
